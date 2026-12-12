@@ -36,3 +36,7 @@ Owner will provide Stripe Connect account details for automatic payouts.
 - `agent_template.py` — Base worker agent class
 - `config.yaml` — Survival costs, fees, income streams
 - `income_streams/` — Individual income stream implementations
+
+## Engineering roadmap
+
+See [UPGRADE_ROADMAP.md](UPGRADE_ROADMAP.md) for prioritized gaps, implementation order and release gates.
