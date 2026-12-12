@@ -3,26 +3,15 @@ SovereignSwarm — Crypto Payout Engine
 Supports BNB Smart Chain (BEP20), TRON (TRC20), Ethereum (ERC20).
 Owner sets their wallet address in config.yaml. Private key goes in Zo Settings.
 """
-import os, json, time, yaml, hmac
+import os, json, time, math, hashlib, requests
 from datetime import datetime
 from dataclasses import dataclass
 from storage_paths import data_file
+from financial_guard import reserve_financial_action, mark_financial_action
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 _SWARM_DIR = os.path.dirname(os.path.abspath(__file__))
 LEDGER_FILE = data_file("payout_ledger.json")
-CONFIG_FILE = os.path.join(_SWARM_DIR, "config.yaml")
-
-# ── Load owner config from config.yaml ───────────────────────────────────────
-def _load_config() -> dict:
-    try:
-        with open(CONFIG_FILE) as f:
-            return yaml.safe_load(f)
-    except Exception:
-        return {}
-
-_CONFIG = _load_config()
-
 # ── Network definitions ────────────────────────────────────────────────────────
 NETWORKS = {
     "bnb": {
@@ -58,35 +47,13 @@ PAYPAL_EMAIL = os.environ.get("PAYPAL_EMAIL", "")
 WISE_API_KEY = os.environ.get("WISE_API_KEY", "")
 
 # ── Owner wallet address (from config.yaml) ───────────────────────────────────
-BNB_RECEIVING_ADDRESS = os.environ.get(
-    "BNB_RECEIVING_ADDRESS",
-    _CONFIG.get("crypto", {}).get("bnb_receiving_address", "")
-).strip()
+BNB_RECEIVING_ADDRESS = os.environ.get("BNB_RECEIVING_ADDRESS", "").strip()
 
 # ── BNB Chain Config ────────────────────────────────────────────────────────
-BNB_CFG_FILE = os.path.join(os.path.dirname(__file__), "config.yaml")
-def _load_bnb_config() -> dict:
-    try:
-        with open(BNB_CFG_FILE) as f:
-            raw = yaml.safe_load(f)
-        return raw.get("crypto", {}) or {}
-    except Exception:
-        return {}
-
-def _load_bnb_secrets() -> dict:
-    from secrets_manager import load_secret
-    value = load_secret("BNB_PRIVATE_KEY")
-    return {"BNB_PRIVATE_KEY": value} if value else {}
-
 # ── Sender private key (from Zo Settings secrets — never hardcoded) ──────────
 def _sender_privkey() -> str:
-    # 1. Environment variable (set by Zo Settings > Advanced)
-    env_key = os.environ.get("BNB_PRIVATE_KEY", "").strip()
-    if env_key:
-        return env_key
-    # 2. Local .secrets file (fallback for self-hosted)
-    secrets = _load_bnb_secrets()
-    return secrets.get("BNB_PRIVATE_KEY", "")
+    """Read the signing key from the process environment only."""
+    return os.environ.get("BNB_PRIVATE_KEY", "").strip()
 
 # ── Ledger ──────────────────────────────────────────────────────────────────
 def _load_ledger() -> dict:
@@ -105,7 +72,7 @@ def _add_payout(entry: dict):
     _save_ledger(ledger)
 
 # ── Gas estimator ──────────────────────────────────────────────────────────
-def _estimate_gas_usd(network: str, gas_units: int) -> float:
+def _estimate_gas_usd(network: str, gas_units: int, sender_address: str | None = None) -> float:
     """
     Estimate the USD cost of a BNB gas fee. Returns 0 if RPC is unreachable.
     Caches the Web3 instance to avoid reconnecting every call.
@@ -115,12 +82,12 @@ def _estimate_gas_usd(network: str, gas_units: int) -> float:
     try:
         w3 = W3(W3.HTTPProvider(rpc_url))
         gas_price = w3.eth.gas_price
-        bal_wei   = w3.eth.get_balance(_SENDER_WALLET)
-        bal_bnb   = w3.from_wei(bal_wei, "ether")
-        fee_bnb   = gas_price * gas_units / 1e18
-        fee_usd   = fee_bnb * _get_bnb_price()
-        if fee_usd > bal_bnb:
-            return 0.0  # not enough BNB to pay this fee
+        fee_bnb = gas_price * gas_units / 1e18
+        fee_usd = fee_bnb * _get_token_price_usd("BNB")
+        if sender_address:
+            balance_bnb = float(w3.from_wei(w3.eth.get_balance(sender_address), "ether"))
+            if balance_bnb < fee_bnb:
+                return 0.0
         return fee_usd
     except Exception as e:
         print(f"  [gas-estimate] RPC unreachable ({rpc_url}) — assuming $0 fee: {e}")
