@@ -258,7 +258,7 @@ def _usdt_transfer(
         return {"success": True, "tx_hash": tx_id, "explorer_url": f"https://bscscan.com/tx/{tx_id}"}
     except Exception as exc:
         mark_financial_action(reservation_id, "unknown")
-        return {"success": False, "error": f"transfer outcome requires reconciliation ({type(exc).__name__})"}
+        return {"success": False, "outcome_unknown": True, "error": f"transfer outcome requires reconciliation ({type(exc).__name__})"}
 
 # ── Payout Result ──────────────────────────────────────────────────────────
 @dataclass
