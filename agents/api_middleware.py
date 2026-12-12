@@ -8,7 +8,7 @@ Real money flow:
 """
 import os, time, uuid, json, requests, random
 from economy import earn_income, spend_credits, heartbeat, load_state, save_state
-from bank_transfer import create_payment_link, pay_to_bank
+from bank_transfer import pay_to_bank
 
 ZO_SPACE_URL = os.environ.get("ZO_SPACE_URL", "https://morningstar.zo.space")
 PLATFORM_FEE = 0.15   # 15% to SovereignSwarm
@@ -52,47 +52,13 @@ WRAPPED_APIS = [
     },
 ]
 
-API_KEYS_SOLD_FILE = os.path.join(os.path.dirname(__file__), "..", "api_keys_sold.json")
-
-def load_keys_sold():
-    if os.path.exists(API_KEYS_SOLD_FILE):
-        with open(API_KEYS_SOLD_FILE) as f:
-            return json.load(f)
-    return []
-
-def save_keys_sold(keys):
-    with open(API_KEYS_SOLD_FILE, "w") as f:
-        json.dump(keys, f)
-
-def generate_api_key() -> str:
-    return f"sk_{uuid.uuid4().hex[:24]}"
-
 def sell_api_key(agent_id: str, api_name: str, price_usd: float) -> dict:
-    """
-    Generate a paid API key and create a Stripe payment link.
-    Real money: client pays Stripe → agent gets credited.
-    """
-    key = generate_api_key()
-    payment_url = create_payment_link(
-        amount_cents=int(price_usd * 100),
-        product_name=f"API Key: {api_name}",
-        agent_id=agent_id
-    )
-
-    record = {
-        "key": key,
-        "api": api_name,
-        "price": price_usd,
-        "payment_link": payment_url,
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "sold": False,
+    """Key sales remain disabled until payment confirmation is verified by a signed webhook."""
+    return {
+        "success": False,
+        "status": "disabled",
+        "error": "API key sales are disabled until signed payment-webhook verification is implemented."
     }
-
-    keys = load_keys_sold()
-    keys.append(record)
-    save_keys_sold(keys)
-
-    return record
 
 def call_real_api(api: dict) -> dict:
     """Make a real API call and return the data."""
@@ -105,34 +71,16 @@ def call_real_api(api: dict) -> dict:
         return {"success": False, "error": str(e)}
 
 def run_cycle(agent_id: str):
-    """
-    Each cycle: make real API calls + try to sell one API key.
-    """
-    spend_credits(agent_id, 0.5)   # real compute cost
+    """Perform a bounded public-data fetch; never fabricate revenue or issue unpaid keys."""
+    spend_credits(agent_id, 0.5)
     heartbeat(agent_id)
 
-    # 1. Make real API calls — prove the service works
     api = random.choice(WRAPPED_APIS)
     result = call_real_api(api)
     if result["success"]:
-        print(f"  [APIMiddleware] ✓ {api['name']}: fetched real data")
-
-    # 2. Record earnings — platform fee flows to master wallet
-    earn_income(agent_id, api["resale_price_usd"], f"api_call_{api['name'].replace(' ', '_')}")
-    heartbeat(agent_id)
-
-    # 3. Attempt to sell an API key (Stripe payment link)
-    price = api["resale_price_usd"] * 100   # per 100 calls
-    record = sell_api_key(agent_id, api["name"], price)
-
-    if record["payment_link"]:
-        print(f"  [APIMiddleware] 💰 Payment link created: {api['name']} @ ${price:.4f}")
-        print(f"                  → {record['payment_link']}")
-        # Simulate sale (in production, Stripe webhook confirms payment)
-        earn_income(agent_id, price, f"api_key_sale_{api['name']}")
-        return {"payment_link": record["payment_link"], "api": api["name"]}
-
-    return {"status": "api_call_only", "api": api["name"]}
+        print(f"  [APIMiddleware] fetched public data from {api['name']}")
+        return {"status": "api_call_only", "price": 0.0, "source": "public_api_fetch"}
+    return {"status": "api_fetch_failed", "price": 0.0, "error": result.get("error", "unknown")}
 
 if __name__ == "__main__":
     print("[APIMiddleware] Starting real API monetization...")
