@@ -1,0 +1,85 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+
+from financial_guard import mark_financial_action, reserve_financial_action
+
+
+class FinancialGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.database_path = os.path.join(self.temp_dir.name, "approvals.sqlite3")
+        self.env = {
+            "ENABLE_PAYOUTS": "true",
+            "PAYOUT_APPROVAL": "one-time-test-token",
+            "MAX_PAYOUT": "100",
+        }
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def reserve(self, token="one-time-test-token", key="payout-request-0001", amount=25):
+        return reserve_financial_action(
+            "stripe_payout",
+            amount,
+            token,
+            key,
+            enable_var="ENABLE_PAYOUTS",
+            token_var="PAYOUT_APPROVAL",
+            max_var="MAX_PAYOUT",
+            env=self.env,
+            database_path=self.database_path,
+        )
+
+    def test_requires_feature_flag_and_exact_approval_token(self):
+        with self.assertRaises(PermissionError):
+            reserve_financial_action(
+                "stripe_payout", 25, "one-time-test-token", "payout-request-0001",
+                enable_var="MISSING_FLAG", token_var="PAYOUT_APPROVAL",
+                max_var="MAX_PAYOUT", env=self.env, database_path=self.database_path,
+            )
+        with self.assertRaises(PermissionError):
+            self.reserve(token="incorrect-token")
+
+    def test_enforces_amount_ceiling_and_valid_idempotency_key(self):
+        with self.assertRaises(ValueError):
+            self.reserve(amount=101)
+        with self.assertRaises(ValueError):
+            self.reserve(key="short")
+
+    def test_approval_token_and_idempotency_key_are_single_use(self):
+        reservation_id = self.reserve()
+        with self.assertRaises(PermissionError):
+            self.reserve(key="payout-request-0002")
+        with self.assertRaises(PermissionError):
+            self.reserve(token="new-token", key="payout-request-0001")
+
+        mark_financial_action(
+            reservation_id, "succeeded", "provider-ref-123",
+            env=self.env, database_path=self.database_path,
+        )
+        with self.assertRaises(ValueError):
+            mark_financial_action(
+                reservation_id, "succeeded", "provider-ref-456",
+                env=self.env, database_path=self.database_path,
+            )
+
+        with sqlite3.connect(self.database_path) as connection:
+            row = connection.execute(
+                "SELECT approval_token_hash, status, provider_reference FROM financial_actions WHERE id = ?",
+                (reservation_id,),
+            ).fetchone()
+        self.assertNotEqual(row[0], self.env["PAYOUT_APPROVAL"])
+        self.assertEqual(row[1], "succeeded")
+        self.assertEqual(row[2], "provider-ref-123")
+
+    def test_invalid_and_non_finite_amounts_fail_closed(self):
+        for amount in (-1, float("nan"), float("inf")):
+            with self.subTest(amount=amount):
+                with self.assertRaises(ValueError):
+                    self.reserve(key=f"payout-request-{str(amount).replace('.', '-')}", amount=amount)
+
+
+if __name__ == "__main__":
+    unittest.main()
