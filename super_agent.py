@@ -16,6 +16,7 @@ Criticism v2 addressed:
 """
 import time, random, os, importlib
 from datetime import datetime
+from storage_paths import data_file
 
 from economy import (
     get_swarm_state, get_status, spawn_agent, kill_agent,
@@ -25,7 +26,7 @@ from economy import (
 )
 
 SWARM_DIR     = os.path.dirname(os.path.abspath(__file__))
-SOVEREIGN_LOG = os.path.join(SWARM_DIR, "sovereign.log")
+SOVEREIGN_LOG = data_file("sovereign.log")
 SAFETY_BUF    = 10.0
 
 AGENT_TEMPLATES = [
