@@ -250,7 +250,7 @@ def deduct_survival_cost():
                 kill_agent(aid)
     save_state(state)
 
-def pay_out_to_bank(amount: float) -> float:
+def pay_out_to_bank(amount: float, approval_token=None) -> float:
     """
     Route the master wallet balance to the owner's crypto wallet.
     Delegates to crypto_payout (BNB/Tron/Eth/PayPal). Returns amount sent or 0.
@@ -259,7 +259,7 @@ def pay_out_to_bank(amount: float) -> float:
     if amount <= 0:
         return 0.0
 
-    result = pay_to_owner(amount, method="bnb")
+    result = pay_to_owner(amount, method="bnb", approval_token=approval_token)
     state = load_state()
     if result.success:
         state["master_wallet"].balance_usd -= amount
