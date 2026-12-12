@@ -6,7 +6,7 @@ Turn the agent economy into a bounded, auditable automation system. Money moveme
 ## Priority map (each tier ordered easiest → hardest)
 
 ### P0 — Data and financial safety
-1. Keep live payouts disabled by default and require action-specific one-time approval, idempotency keys and amount ceilings. **Implemented for Stripe, crypto and Binance P2P mutations.**
+1. Keep live payouts disabled by default and require one-time approval, idempotency keys and amount ceilings. **Implemented for Stripe, crypto and Binance P2P mutations; approval-token consumption is now unique across all actions sharing the same token variable.**
 2. Treat tracked configuration and API-key inventory material as potentially compromised. Rotate affected provider credentials; redact tracked artifacts and review history cleanup only after explicit approval. **Credential rotation and artifact redaction remain operator actions.**
 3. Move runtime state, logs, API-key inventories and secrets outside the source checkout. **External data paths, ignore rules and environment-only crypto/economy secret loading implemented; legacy tracked artifacts remain.**
 4. Fail closed when payment settlement, approval or idempotency evidence is missing. **One-time approval ledger, replay rejection and reserved-on-unknown payout handling implemented.**
