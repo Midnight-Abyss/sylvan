@@ -1,7 +1,7 @@
 """
 SovereignSwarm — Crypto Payout Engine
 Supports BNB Smart Chain (BEP20), TRON (TRC20), Ethereum (ERC20).
-Owner sets their wallet address in config.yaml. Private key goes in Zo Settings.
+Destination and signing credentials are loaded from environment variables only.
 """
 import os, json, time, math, hashlib, re, requests
 from datetime import datetime
@@ -46,7 +46,7 @@ NETWORKS = {
 PAYPAL_EMAIL = os.environ.get("PAYPAL_EMAIL", "")
 WISE_API_KEY = os.environ.get("WISE_API_KEY", "")
 
-# ── Owner wallet address (from config.yaml) ───────────────────────────────────
+# ── Owner wallet address (environment only) ─────────────────────────────────
 BNB_RECEIVING_ADDRESS = os.environ.get("BNB_RECEIVING_ADDRESS", "").strip()
 
 # ── BNB Chain Config ────────────────────────────────────────────────────────
@@ -94,7 +94,7 @@ def _estimate_gas_usd(network: str, gas_units: int, sender_address: str | None =
                 return 0.0
         return fee_usd
     except Exception as e:
-        print(f"  [gas-estimate] RPC unreachable ({rpc_url}) — assuming $0 fee: {e}")
+        print(f"  [gas-estimate] RPC unavailable ({type(e).__name__}); estimate omitted")
         return 0.0
 
 def _get_token_price_usd(token: str) -> float:
@@ -110,12 +110,17 @@ def _get_token_price_usd(token: str) -> float:
             "https://api.coingecko.com/api/v3/simple/price",
             params={"ids": "binancecoin", "vs_currencies": "usd"},
             timeout=5,
+            allow_redirects=False,
         )
-        price = r.json().get("binancecoin", {}).get("usd", 0)
+        if r.status_code != 200:
+            return 0.0
+        price = float(r.json().get("binancecoin", {}).get("usd", 0))
+        if not math.isfinite(price) or price <= 0:
+            return 0.0
         _get_token_price_usd._price_BNB = (now, price)
         return price
     except Exception:
-        return 600.0  # fallback BNB price
+        return 0.0
 
 # ── BNB Smart Chain transfer ────────────────────────────────────────────────
 def _bnb_transfer(
@@ -154,16 +159,22 @@ def _bnb_transfer(
         nonce = w3.eth.get_transaction_count(account.address)
         gas_price = w3.eth.gas_price
         bnb_price = _get_token_price_usd("BNB")
-        amount_bnb = Decimal(str(amount_usd)) / Decimal(str(bnb_price))
-        amount_wei = int(amount_bnb * Decimal(10**18)) - gas_price * NETWORKS["bnb"]["gas_units"]
-        if amount_wei <= 0:
+        if not bnb_price:
             mark_financial_action(reservation_id, "failed")
-            return {"success": False, "error": "amount_too_small_after_gas"}
+            return {"success": False, "error": "reliable_bnb_price_unavailable"}
+        amount_bnb = Decimal(str(amount_usd)) / Decimal(str(bnb_price))
+        amount_wei = int(amount_bnb * Decimal(10**18))
+        gas_units = NETWORKS["bnb"]["gas_units"]
+        gas_cost_wei = gas_price * gas_units
+        balance_wei = w3.eth.get_balance(account.address)
+        if amount_wei <= 0 or balance_wei < amount_wei + gas_cost_wei:
+            mark_financial_action(reservation_id, "failed")
+            return {"success": False, "error": "insufficient_bnb_for_amount_and_gas"}
 
         tx = {
             "to": Web3.to_checksum_address(to_address),
             "value": amount_wei,
-            "gas": NETWORKS["bnb"]["gas_units"],
+            "gas": gas_units,
             "gasPrice": gas_price,
             "nonce": nonce,
             "chainId": 56,
@@ -213,15 +224,29 @@ def _usdt_transfer(
         account = w3.eth.account.from_key(privkey)
         nonce = w3.eth.get_transaction_count(account.address)
         gas_price = w3.eth.gas_price
-        usdt_contract = "0x55d398326f99059fF775485246999027B3197955"
+        usdt_contract = Web3.to_checksum_address("0x55d398326f99059fF775485246999027B3197955")
         to_checksum = Web3.to_checksum_address(to_address)
-        amount_wei = int(Decimal(str(amount_usd)) * Decimal(10**18))
+        decimals_data = w3.eth.call({"to": usdt_contract, "data": "0x313ce567"})
+        decimals = int.from_bytes(decimals_data, "big")
+        if decimals < 0 or decimals > 36:
+            raise ValueError("Unsupported USDT token decimals")
+        amount_wei = int(Decimal(str(amount_usd)) * (Decimal(10) ** decimals))
+        balance_call = "0x70a08231" + account.address[2:].lower().rjust(64, "0")
+        token_balance_data = w3.eth.call({"to": usdt_contract, "data": balance_call})
+        token_balance = int.from_bytes(token_balance_data, "big")
+        if amount_wei <= 0 or token_balance < amount_wei:
+            mark_financial_action(reservation_id, "failed")
+            return {"success": False, "error": "insufficient_usdt_balance"}
         data = bytes.fromhex("a9059cbb") + bytes.fromhex(to_checksum[2:]) + amount_wei.to_bytes(32, "big")
+        tx_base = {"from": account.address, "to": usdt_contract, "value": 0, "data": data.hex()}
+        gas_units = w3.eth.estimate_gas(tx_base)
+        gas_cost_wei = gas_price * gas_units
+        if w3.eth.get_balance(account.address) < gas_cost_wei:
+            mark_financial_action(reservation_id, "failed")
+            return {"success": False, "error": "insufficient_bnb_for_token_transfer_gas"}
         tx = {
-            "to": usdt_contract,
-            "value": 0,
-            "data": data.hex(),
-            "gas": 70000,
+            **tx_base,
+            "gas": gas_units,
             "gasPrice": gas_price,
             "nonce": nonce,
             "chainId": 56,
