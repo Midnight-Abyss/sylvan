@@ -5,6 +5,7 @@ import math
 import os
 import re
 import sqlite3
+from pathlib import Path
 from datetime import datetime, timezone
 
 from storage_paths import data_file
@@ -52,6 +53,7 @@ def reserve_financial_action(
 
     token_hash = hashlib.sha256(f"{action}:{approval_token}".encode()).hexdigest()
     path = database_path or _database_path(current_env)
+    Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=10)
     try:
         connection.execute("PRAGMA journal_mode=WAL")
@@ -102,7 +104,9 @@ def mark_financial_action(
     if status not in {"succeeded", "failed", "unknown"}:
         raise ValueError("Invalid financial action status")
     current_env = os.environ if env is None else env
-    connection = sqlite3.connect(database_path or _database_path(current_env), timeout=10)
+    path = database_path or _database_path(current_env)
+    Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path, timeout=10)
     try:
         now = datetime.now(timezone.utc).isoformat()
         cursor = connection.execute(
