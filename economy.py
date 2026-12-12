@@ -6,7 +6,7 @@ SovereignSwarm Economy Engine v3
 • deduct_survival_cost called every work cycle
 • agent_template.py doesn't double-log transactions
 """
-import time, uuid, json, os, math, threading
+import time, uuid, json, os, math, re, threading
 from dataclasses import dataclass, field
 from typing import Optional
 from enum import Enum
@@ -18,6 +18,7 @@ STATE_FILE = data_file("state.json")
 LEGACY_STATE_FILE = data_file("state.duckdb")
 AUDIT_FILE = data_file("audit.jsonl")
 LOCK_FILE = data_file(".lock")
+PAYOUT_LOCK_FILE = data_file("payout.lock")
 def _positive_env(name: str, default: float, minimum: float = 0.0) -> float:
     try:
         value = float(os.environ.get(name, default))
@@ -101,6 +102,26 @@ def _acquire_lock(timeout: float = 5.0) -> bool:
             time.sleep(0.05)
     return False
 
+def _acquire_payout_lock(timeout: float = 30.0) -> bool:
+    """Serialize payout reservations across processes; stale locks fail closed."""
+    start = time.time()
+    while time.time() - start < timeout:
+        try:
+            with open(PAYOUT_LOCK_FILE, "x", encoding="utf-8") as handle:
+                handle.write(str(os.getpid()))
+            return True
+        except FileExistsError:
+            time.sleep(0.05)
+    return False
+
+
+def _release_payout_lock():
+    try:
+        os.unlink(PAYOUT_LOCK_FILE)
+    except FileNotFoundError:
+        pass
+
+
 def _release_lock():
     try:
         os.unlink(LOCK_FILE)
@@ -127,6 +148,7 @@ def save_state(state: dict) -> bool:
             "master_wallet": _wallet_to_dict(state["master_wallet"]),
             "agents":        agents_out,
             "transactions":  state.get("transactions", []),
+            "pending_payouts": state.get("pending_payouts", []),
         }
         tmp = STATE_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -155,7 +177,8 @@ def _blank_state() -> dict:
     return {
         "master_wallet": Wallet(balance_usd=0.0, total_earned=0.0),
         "agents": {},
-        "transactions": []
+        "transactions": [],
+        "pending_payouts": [],
     }
 
 def _parse_state(d: dict) -> dict:
@@ -175,6 +198,7 @@ def _parse_state(d: dict) -> dict:
         "master_wallet": _dict_to_wallet(d.get("master_wallet", {})),
         "agents":        agents,
         "transactions":  d.get("transactions", []),
+        "pending_payouts": d.get("pending_payouts", []),
     }
 
 # ── Core API ────────────────────────────────────────────────────────────────
@@ -259,27 +283,78 @@ def deduct_survival_cost():
     save_state(state)
 
 def pay_out_to_bank(amount: float, approval_token=None, idempotency_key=None) -> float:
-    """
-    Route the master wallet balance to the owner's crypto wallet.
-    Delegates to crypto_payout (BNB/Tron/Eth/PayPal). Returns amount sent or 0.
-    """
+    """Reserve wallet funds before a live payout; uncertain outcomes remain reserved."""
     from crypto_payout import pay_to_owner
-    if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not math.isfinite(float(amount)) or amount <= 0:
-        return 0.0
-    state = load_state()
-    if amount > state["master_wallet"].balance_usd:
-        return 0.0
 
-    result = pay_to_owner(amount, method="bnb", approval_token=approval_token, idempotency_key=idempotency_key)
-    if result.success:
-        state["master_wallet"].balance_usd -= amount
-        log_tx("SYSTEM", TxType.PAYOUT, amount,
-               f"bnb_transfer_{result.tx_hash}")
-        save_state(state)
-        return amount
-    else:
-        log_tx("SYSTEM", TxType.PAYOUT, 0, f"payout_failed_{result.error}")
+    if (
+        not isinstance(amount, (int, float))
+        or isinstance(amount, bool)
+        or not math.isfinite(float(amount))
+        or amount <= 0
+        or not isinstance(idempotency_key, str)
+        or not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", idempotency_key)
+    ):
         return 0.0
+    if not _acquire_payout_lock():
+        raise TimeoutError("Payout lock unavailable; refusing concurrent financial action")
+
+    try:
+        state = load_state()
+        pending = state.setdefault("pending_payouts", [])
+        if any(item.get("idempotency_key") == idempotency_key for item in pending):
+            return 0.0
+        if amount > state["master_wallet"].balance_usd:
+            return 0.0
+        if not state["master_wallet"].spend(float(amount)):
+            return 0.0
+
+        reservation = {
+            "idempotency_key": idempotency_key,
+            "amount_usd": float(amount),
+            "status": "reserved",
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()),
+            "provider_reference": None,
+            "error": None,
+        }
+        pending.append(reservation)
+        state["pending_payouts"] = pending[-500:]
+        save_state(state)
+
+        try:
+            result = pay_to_owner(
+                float(amount),
+                method="bnb",
+                approval_token=approval_token,
+                idempotency_key=idempotency_key,
+            )
+        except Exception as exc:
+            reservation["status"] = "unknown"
+            reservation["error"] = f"payout outcome requires reconciliation ({type(exc).__name__})"
+            save_state(state)
+            return 0.0
+
+        if result.success:
+            reservation["status"] = "succeeded"
+            reservation["provider_reference"] = result.tx_hash
+            save_state(state)
+            log_tx("SYSTEM", TxType.PAYOUT, float(amount), f"bnb_transfer_{result.tx_hash}")
+            return float(amount)
+
+        if getattr(result, "outcome_unknown", False):
+            reservation["status"] = "unknown"
+            reservation["error"] = result.error
+            save_state(state)
+            log_tx("SYSTEM", TxType.PAYOUT, 0, f"payout_unknown_{idempotency_key}")
+            return 0.0
+
+        state["master_wallet"].earn(float(amount))
+        reservation["status"] = "failed"
+        reservation["error"] = result.error
+        save_state(state)
+        log_tx("SYSTEM", TxType.PAYOUT, 0, f"payout_failed_{idempotency_key}")
+        return 0.0
+    finally:
+        _release_payout_lock()
 
 def log_tx(agent_id: str, tx_type: TxType, amount: float, source: str):
     entry = json.dumps({
@@ -300,6 +375,7 @@ def get_status() -> dict:
         "alive_agents":  sum(1 for a in state["agents"].values() if a.status == "alive"),
         "dead_agents":  sum(1 for a in state["agents"].values() if a.status == "dead"),
         "total_earned": state["master_wallet"].total_earned,
+        "pending_payouts": sum(1 for item in state.get("pending_payouts", []) if item.get("status") in {"reserved", "unknown"}),
     }
 
 # ── Income Streams ───────────────────────────────────────────────────────────
