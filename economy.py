@@ -6,7 +6,7 @@ SovereignSwarm Economy Engine v2
 • deduct_survival_cost called every work cycle
 • agent_template.py doesn't double-log transactions
 """
-import time, uuid, json, os, yaml, threading
+import time, uuid, json, os, math, threading
 from dataclasses import dataclass, field
 from typing import Optional
 from enum import Enum
@@ -14,24 +14,23 @@ from storage_paths import data_file
 
 # ── Paths ───────────────────────────────────────────────────────────────────
 SWARM_DIR = os.path.dirname(os.path.abspath(__file__))
-STATE_FILE = data_file("state.duckdb")
+STATE_FILE = data_file("state.json")
+LEGACY_STATE_FILE = data_file("state.duckdb")
 AUDIT_FILE = data_file("audit.jsonl")
-CONFIG_FILE = os.path.join(SWARM_DIR, "config.yaml")
-LOCK_FILE  = data_file(".lock")
+def _positive_env(name: str, default: float, minimum: float = 0.0) -> float:
+    try:
+        value = float(os.environ.get(name, default))
+        return value if math.isfinite(value) and value >= minimum else default
+    except (TypeError, ValueError):
+        return default
 
-# ── Config ─────────────────────────────────────────────────────────────────
-with open(CONFIG_FILE) as f:
-    CONFIG = yaml.safe_load(f)
 
-PLATFORM_FEE        = CONFIG["stripe"]["platform_fee_percent"] / 100
-SURVIVAL_COST_HR    = CONFIG["economy"]["survival_cost_per_hour"]
-SPAWN_COST          = CONFIG["economy"]["spawn_cost"]
-DEATH_THRESHOLD     = CONFIG["economy"]["death_threshold"]
-PAYOUT_THRESHOLD = float(os.environ.get("PAYOUT_THRESHOLD_BNB",
-    CONFIG["crypto"].get("payout_threshold_bnb", 10.0)
-    if "crypto" in CONFIG else CONFIG["stripe"]["payout_threshold_usd"]
-))
-PAYOUT_SCHEDULE     = CONFIG["stripe"]["payout_schedule"]
+PLATFORM_FEE = min(_positive_env("SOVEREIGNSWARM_PLATFORM_FEE_PERCENT", 10.0), 100.0) / 100
+SURVIVAL_COST_HR = _positive_env("SOVEREIGNSWARM_SURVIVAL_COST_PER_HOUR", 0.05)
+SPAWN_COST = _positive_env("SOVEREIGNSWARM_SPAWN_COST", 10.0, 0.01)
+DEATH_THRESHOLD = _positive_env("SOVEREIGNSWARM_DEATH_THRESHOLD", 0.0)
+PAYOUT_THRESHOLD = _positive_env("PAYOUT_THRESHOLD_BNB", 10.0, 0.01)
+PAYOUT_SCHEDULE = os.environ.get("SOVEREIGNSWARM_PAYOUT_SCHEDULE", "manual")
 
 # ── Enums ───────────────────────────────────────────────────────────────────
 class AgentStatus(Enum):
@@ -56,6 +55,10 @@ class Wallet:
     )
 
     def spend(self, amount: float) -> bool:
+        if not isinstance(amount, (int, float)) or isinstance(amount, bool):
+            return False
+        if not math.isfinite(float(amount)) or amount <= 0:
+            return False
         if self.balance_usd - amount < DEATH_THRESHOLD:
             return False
         self.balance_usd -= amount
@@ -63,6 +66,10 @@ class Wallet:
         return True
 
     def earn(self, amount: float):
+        if not isinstance(amount, (int, float)) or isinstance(amount, bool):
+            raise ValueError("Income must be numeric")
+        if not math.isfinite(float(amount)) or amount <= 0:
+            raise ValueError("Income must be finite and positive")
         self.balance_usd  += amount
         self.total_earned += amount
         self.last_updated = time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -106,9 +113,9 @@ def _wallet_to_dict(w: Wallet) -> dict:
 def _dict_to_wallet(d: dict) -> Wallet:
     return Wallet(balance_usd=d["balance_usd"], total_earned=d["total_earned"], last_updated=d.get("last_updated", ""))
 
-def save_state(state: dict):
+def save_state(state: dict) -> bool:
     if not _acquire_lock():
-        return  # skip on lock timeout — prevent corrupted writes
+        raise TimeoutError("State write lock unavailable; refusing to drop a financial state update")
     try:
         agents_out = {}
         for aid, a in state["agents"].items():
@@ -121,25 +128,23 @@ def save_state(state: dict):
             "transactions":  state.get("transactions", []),
         }
         tmp = STATE_FILE + ".tmp"
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(d, f, indent=2, default=str)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, STATE_FILE)
+        return True
     finally:
         _release_lock()
 
 def load_state() -> dict:
     if not _acquire_lock():
-        # read whatever is there even without lock
-        if not os.path.exists(STATE_FILE):
-            return _blank_state()
-        with open(STATE_FILE) as f:
-            d = json.load(f)
-        return _parse_state(d)
-
+        raise TimeoutError("State read lock unavailable; refusing an unlocked financial-state read")
     try:
-        if not os.path.exists(STATE_FILE):
+        source = STATE_FILE if os.path.exists(STATE_FILE) else LEGACY_STATE_FILE
+        if not os.path.exists(source):
             return _blank_state()
-        with open(STATE_FILE) as f:
+        with open(source, encoding="utf-8") as f:
             d = json.load(f)
         return _parse_state(d)
     finally:
@@ -173,15 +178,12 @@ def _parse_state(d: dict) -> dict:
 
 # ── Core API ────────────────────────────────────────────────────────────────
 def get_swarm_state() -> dict:
-    state = load_state()
-    if state["master_wallet"].total_earned == 0 and state["master_wallet"].balance_usd == 0:
-        state["master_wallet"].balance_usd  = 60.0
-        state["master_wallet"].total_earned  = 60.0
-        save_state(state)
-        print("[BOOTSTRAP] $60 seed capital loaded — ready to spawn agents")
+    """Return persisted balances; never fabricate seed capital."""
     return load_state()
 
 def spend_credits(agent_id: str, amount: float) -> bool:
+    if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not math.isfinite(float(amount)) or amount <= 0:
+        return False
     state = load_state()
     if agent_id not in state["agents"]:
         return False
@@ -196,6 +198,8 @@ def spend_credits(agent_id: str, amount: float) -> bool:
     return True
 
 def earn_income(agent_id: str, gross: float, source: str = "unknown") -> bool:
+    if not isinstance(gross, (int, float)) or isinstance(gross, bool) or not math.isfinite(float(gross)) or gross <= 0:
+        return False
     state = load_state()
     if agent_id not in state["agents"]:
         return False
@@ -209,6 +213,8 @@ def earn_income(agent_id: str, gross: float, source: str = "unknown") -> bool:
     return True
 
 def spawn_agent(name: str, income_streams: list) -> Optional[str]:
+    if not isinstance(name, str) or not name.strip() or not isinstance(income_streams, list):
+        return None
     state = load_state()
     if state["master_wallet"].balance_usd < SPAWN_COST:
         return None
@@ -251,17 +257,19 @@ def deduct_survival_cost():
                 kill_agent(aid)
     save_state(state)
 
-def pay_out_to_bank(amount: float, approval_token=None) -> float:
+def pay_out_to_bank(amount: float, approval_token=None, idempotency_key=None) -> float:
     """
     Route the master wallet balance to the owner's crypto wallet.
     Delegates to crypto_payout (BNB/Tron/Eth/PayPal). Returns amount sent or 0.
     """
     from crypto_payout import pay_to_owner
-    if amount <= 0:
+    if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not math.isfinite(float(amount)) or amount <= 0:
+        return 0.0
+    state = load_state()
+    if amount > state["master_wallet"].balance_usd:
         return 0.0
 
-    result = pay_to_owner(amount, method="bnb", approval_token=approval_token)
-    state = load_state()
+    result = pay_to_owner(amount, method="bnb", approval_token=approval_token, idempotency_key=idempotency_key)
     if result.success:
         state["master_wallet"].balance_usd -= amount
         log_tx("SYSTEM", TxType.PAYOUT, amount,
