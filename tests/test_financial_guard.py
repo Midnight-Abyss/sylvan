@@ -55,6 +55,21 @@ class FinancialGuardTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.reserve(token="new-token", key="payout-request-0001")
 
+    def test_same_approval_token_cannot_authorize_a_different_action(self):
+        self.reserve()
+        with self.assertRaises(PermissionError):
+            reserve_financial_action(
+                "crypto_bnb_transfer",
+                25,
+                "one-time-test-token",
+                "crypto-request-0001",
+                enable_var="ENABLE_PAYOUTS",
+                token_var="PAYOUT_APPROVAL",
+                max_var="MAX_PAYOUT",
+                env=self.env,
+                database_path=self.database_path,
+            )
+
         mark_financial_action(
             reservation_id, "succeeded", "provider-ref-123",
             env=self.env, database_path=self.database_path,
