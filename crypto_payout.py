@@ -186,7 +186,7 @@ def _bnb_transfer(
         return {"success": True, "tx_hash": tx_id, "explorer_url": f"https://bscscan.com/tx/{tx_id}"}
     except Exception as exc:
         mark_financial_action(reservation_id, "unknown")
-        return {"success": False, "error": f"transfer outcome requires reconciliation ({type(exc).__name__})"}
+        return {"success": False, "outcome_unknown": True, "error": f"transfer outcome requires reconciliation ({type(exc).__name__})"}
 
 
 def _usdt_transfer(
@@ -270,6 +270,7 @@ class PayoutResult:
     explorer_url: str
     fee_usd:      float
     error:        str
+    outcome_unknown: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -280,6 +281,7 @@ class PayoutResult:
             "explorer_url": self.explorer_url or "",
             "fee_usd":      self.fee_usd,
             "error":        self.error or "",
+            "outcome_unknown": self.outcome_unknown,
             "timestamp":    datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
         }
 
@@ -326,7 +328,11 @@ def pay_to_owner(
                 True, float(amount_usd), payout_method, result["tx_hash"],
                 result["explorer_url"], fee_usd, ""
             )
-        return PayoutResult(False, float(amount_usd), payout_method, "", "", fee_usd, result.get("error", "transfer_failed"))
+        return PayoutResult(
+            False, float(amount_usd), payout_method, "", "", fee_usd,
+            result.get("error", "transfer_failed"),
+            bool(result.get("outcome_unknown")),
+        )
 
     if method == "tron":
         return PayoutResult(
@@ -403,10 +409,10 @@ def pay_to_owner(
                 })
                 return PayoutResult(True, float(amount_usd), "paypal", provider_id, "", fee, "")
             mark_financial_action(reservation_id, "unknown")
-            return PayoutResult(False, float(amount_usd), method, "", "", fee, "paypal payout outcome requires reconciliation")
+            return PayoutResult(False, float(amount_usd), method, "", "", fee, "paypal payout outcome requires reconciliation", True)
         except Exception as exc:
             mark_financial_action(reservation_id, "unknown")
-            return PayoutResult(False, float(amount_usd), method, "", "", fee, f"payout outcome requires reconciliation ({type(exc).__name__})")
+            return PayoutResult(False, float(amount_usd), method, "", "", fee, f"payout outcome requires reconciliation ({type(exc).__name__})", True)
 
     return PayoutResult(False, float(amount_usd), method, "", "", 0, "unsupported_payout_method")
 
