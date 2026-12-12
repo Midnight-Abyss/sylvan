@@ -3,7 +3,7 @@ SovereignSwarm — Crypto Payout Engine
 Supports BNB Smart Chain (BEP20), TRON (TRC20), Ethereum (ERC20).
 Owner sets their wallet address in config.yaml. Private key goes in Zo Settings.
 """
-import os, json, time, math, hashlib, requests
+import os, json, time, math, hashlib, re, requests
 from datetime import datetime
 from dataclasses import dataclass
 from storage_paths import data_file
@@ -376,14 +376,9 @@ def pay_to_owner(
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    cfg = _load_config()
-    print("═══ SovereignSwarm Crypto Payout Engine ═══")
-    print(f"  BNB receiving address : {BNB_RECEIVING_ADDRESS or 'not set'}")
-    print(f"  BNB private key       : {'✓ set' if _sender_privkey() else '✗ not set (add in Settings > Advanced)'}")
-    print(f"  PayPal email          : {PAYPAL_EMAIL or 'not set'}")
-    print()
-    print("  To enable auto-payout: Settings > Advanced → Secrets → add BNB_PRIVATE_KEY")
-    print("  Funds will be sent to your BNB address automatically when master ≥ $10")
-    print()
-    r = pay_to_owner(10.0, "bnb")
-    print(f"Test payout result: {r.to_dict()}")
+    print("SovereignSwarm payout adapter status")
+    print(f"  BNB destination configured: {'yes' if BNB_RECEIVING_ADDRESS else 'no'}")
+    print(f"  BNB signing key configured: {'yes' if _sender_privkey() else 'no'}")
+    print(f"  Live payouts enabled: {'yes' if os.environ.get('SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS') == 'true' else 'no'}")
+    print("  No payout is initiated by this status command.")
+    print("  Every live transfer requires a one-time approval token and idempotency key.")
