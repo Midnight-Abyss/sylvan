@@ -165,7 +165,7 @@ class Sovereign:
                     if result:
                         earnings = result.get("price") or result.get("bounty_awarded") or result.get("gig_value") or 0
                         if earnings > 0:
-                            earn_income(aid, earnings, result.get("source") or result.get("status") or stream)
+                            earn_income(aid, earnings, result.get("source") or result.get("status") or tmpl.get("role", "agent_work"))
                             log(f"  → {ag.name}: earned ${earnings:.2f} via {result.get('status') or stream}")
                         else:
                             log(f"  → {ag.name}: {result.get('status', 'active')}")
