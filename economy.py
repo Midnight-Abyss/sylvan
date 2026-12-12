@@ -10,13 +10,14 @@ import time, uuid, json, os, yaml, threading
 from dataclasses import dataclass, field
 from typing import Optional
 from enum import Enum
+from storage_paths import data_file
 
 # ── Paths ───────────────────────────────────────────────────────────────────
 SWARM_DIR = os.path.dirname(os.path.abspath(__file__))
-STATE_FILE = os.path.join(SWARM_DIR, "state.duckdb")
-AUDIT_FILE = os.path.join(SWARM_DIR, "audit.jsonl")
+STATE_FILE = data_file("state.duckdb")
+AUDIT_FILE = data_file("audit.jsonl")
 CONFIG_FILE = os.path.join(SWARM_DIR, "config.yaml")
-LOCK_FILE  = os.path.join(SWARM_DIR, ".lock")
+LOCK_FILE  = data_file(".lock")
 
 # ── Config ─────────────────────────────────────────────────────────────────
 with open(CONFIG_FILE) as f:
