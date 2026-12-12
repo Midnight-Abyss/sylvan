@@ -17,8 +17,14 @@ SWARM_DIR = os.path.dirname(os.path.abspath(__file__))
 GOALS_FILE = os.path.join(SWARM_DIR, "targets", "goals.yaml")
 
 
-def get_current_inr() -> float:
-    """Read the persisted master balance without assuming a fabricated seed."""
+def get_current_inr() -> float | None:
+    """Convert the persisted USD balance using an explicitly configured FX rate."""
+    try:
+        usd_inr_rate = float(os.environ.get("SOVEREIGNSWARM_USD_INR_RATE", ""))
+    except ValueError:
+        return None
+    if not math.isfinite(usd_inr_rate) or usd_inr_rate <= 0:
+        return None
     current_state = data_file("state.json")
     legacy_state = data_file("state.duckdb")
     source = current_state if os.path.exists(current_state) else legacy_state
@@ -28,7 +34,7 @@ def get_current_inr() -> float:
         with open(source, encoding="utf-8") as handle:
             state = json.load(handle)
         balance = float(state.get("master_wallet", {}).get("balance_usd", 0))
-        return balance * 83 if math.isfinite(balance) and balance > 0 else 0.0
+        return balance * usd_inr_rate if math.isfinite(balance) and balance > 0 else 0.0
     except (OSError, ValueError, TypeError):
         return 0.0
 
@@ -64,7 +70,6 @@ def request_upi_withdrawal(amount_inr: float) -> dict:
     record = {
         "requested_at": datetime.now(timezone.utc).isoformat(),
         "amount_inr": round(amount, 2),
-        "amount_usd_estimate": round(amount / 83, 2),
         "upi_id_masked": _mask_upi(upi_id),
         "upi_id_fingerprint": hashlib.sha256(upi_id.casefold().encode()).hexdigest(),
         "status": "draft_pending_manual_review",
@@ -111,6 +116,9 @@ def run_accumulator():
         return
 
     current_inr = get_current_inr()
+    if current_inr is None:
+        print("SOVEREIGNSWARM_USD_INR_RATE is not configured; no stale FX rate will be assumed.")
+        return
     progress = (current_inr / target_inr) * 100
     print(f"Current persisted balance estimate: INR {current_inr:,.2f}")
     print(f"Target: INR {target_inr:,.2f}")
