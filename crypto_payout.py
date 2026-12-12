@@ -6,10 +6,11 @@ Owner sets their wallet address in config.yaml. Private key goes in Zo Settings.
 import os, json, time, yaml, hmac
 from datetime import datetime
 from dataclasses import dataclass
+from storage_paths import data_file
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 _SWARM_DIR = os.path.dirname(os.path.abspath(__file__))
-LEDGER_FILE = os.path.join(_SWARM_DIR, "payout_ledger.json")
+LEDGER_FILE = data_file("payout_ledger.json")
 CONFIG_FILE = os.path.join(_SWARM_DIR, "config.yaml")
 
 # ── Load owner config from config.yaml ───────────────────────────────────────
