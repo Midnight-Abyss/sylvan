@@ -188,6 +188,10 @@ def _usdt_transfer(
     """Send BEP20 USDT only after consuming a one-time payout approval."""
     if not isinstance(to_address, str) or not re.fullmatch(r"0x[a-fA-F0-9]{40}", to_address):
         return {"success": False, "error": "invalid_destination_address"}
+    if not isinstance(amount_usd, (int, float)) or isinstance(amount_usd, bool) or not math.isfinite(float(amount_usd)) or amount_usd <= 0:
+        return {"success": False, "error": "invalid_transfer_amount"}
+    if not isinstance(privkey, str) or not privkey.strip():
+        return {"success": False, "error": "signing_key_unavailable"}
     try:
         reservation_id = reserve_financial_action(
             "crypto_usdt_bep20_transfer", amount_usd, approval_token, idempotency_key,
