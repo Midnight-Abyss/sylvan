@@ -20,3 +20,22 @@ node_modules/
 *.jsonl
 api_keys_sold.json
 payout_ledger.json
+
+# Local configuration and credentials
+config.yaml
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Runtime financial state and private identifiers
+data/
+state.json
+p2p_orders.json
+upi_withdrawals.json
+financial_approvals.sqlite3
+payout.lock
+.lock
+*.tmp
+sovereign.log
+agent_history.json
