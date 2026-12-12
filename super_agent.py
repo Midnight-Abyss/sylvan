@@ -166,14 +166,17 @@ class Sovereign:
                         earnings = result.get("price") or result.get("bounty_awarded") or result.get("gig_value") or 0
                         if earnings > 0:
                             earn_income(aid, earnings, result.get("source") or result.get("status") or tmpl.get("role", "agent_work"))
-                            log(f"  → {ag.name}: earned ${earnings:.2f} via {result.get('status') or stream}")
+                            log(f"  → {ag.name}: earned ${earnings:.2f} via {result.get('status') or tmpl.get('role', 'agent_work')}")
                         else:
                             log(f"  → {ag.name}: {result.get('status', 'active')}")
                 except Exception as e:
                     log(f"  ⚠ {ag.name} error: {e}")
 
     def attempt_payout(self):
-        """Check master balance and attempt real payout to owner wallet."""
+        """Automatic payouts are disabled unless explicitly enabled; per-transfer approval is still required."""
+        if os.environ.get("SOVEREIGNSWARM_AUTO_PAYOUT") != "true":
+            log("[PAYOUT] Automatic payout disabled; funds remain in the master wallet.")
+            return
         state = load_state()
         bal = state["master_wallet"].balance_usd
         if bal >= PAYOUT_THRESHOLD:
