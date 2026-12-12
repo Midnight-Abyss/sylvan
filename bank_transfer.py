@@ -2,7 +2,7 @@
 SovereignSwarm — Real Stripe Bank Transfer
 Pay profits out to the owner's bank account via Stripe Connect.
 """
-import os, stripe
+import os, stripe, hmac
 
 def get_stripe_config():
     return {
@@ -18,11 +18,21 @@ def check_stripe_ready():
         return False, "STRIPE_MASTER_ACCT not set"
     return True, "Stripe ready"
 
-def pay_to_bank(amount_usd: float) -> dict:
+def pay_to_bank(amount_usd: float, approval_token=None) -> dict:
     """
     Transfer money from Stripe platform to owner's connected bank.
     Returns dict with status, transfer_id, or error.
     """
+    expected_approval = os.environ.get("SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN", "")
+    if (
+        os.environ.get("SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS") != "true"
+        or not expected_approval
+        or not approval_token
+        or not hmac.compare_digest(str(approval_token), expected_approval)
+    ):
+        return {"success": False, "error": "Live payout held: explicit per-payout approval is required"}
+    if not isinstance(amount_usd, (int, float)) or amount_usd <= 0 or amount_usd > float(os.environ.get("SOVEREIGNSWARM_MAX_PAYOUT_USD", "100")):
+        return {"success": False, "error": "Payout amount is outside the configured limit"}
     cfg = get_stripe_config()
     ready, msg = check_stripe_ready()
     if not ready:
