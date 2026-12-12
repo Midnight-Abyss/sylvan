@@ -1,41 +1,60 @@
-# SovereignSwarm — README
+# SovereignSwarm
 
-## What is this?
-A living ecosystem of autonomous agents that earn money to survive. Inspired by ChatDev, DeerFlow, Strix, Claw-Code, Raptor, MiroFish, antigravity-awesome-skills, and public-apis.
+SovereignSwarm is an experimental agent-orchestration and wallet-accounting prototype. Its local economy ledger, payout adapters and P2P workflows are not evidence of real revenue or production-ready financial infrastructure.
 
-## Core Concept
-- **Sovereign (Super Agent)**: Orchestrator that spawns worker agents, assigns tasks, handles payouts
-- **Worker Agents**: Spawned by Sovereign, each has a wallet, survival cost, income streams
-- **Death**: If an agent's wallet hits $0, it dies — tasks reassigned
-- **Payout**: Master wallet accumulates → auto-transfers to YOUR bank account (Stripe)
+## Current safety model
 
-## Income Streams
-1. **Freelance Dev** — write code for clients via API
-2. **Data Scraping** — gather data for businesses
-3. **API Aggregation** — build & monetize API wrappers
-4. **Security Audits** — pentesting via Strix skills
-5. **Content Generation** — articles, copy, code via LLM
-6. **Bot Networks** — Discord/Telegram bots for businesses
-7. **Data Analysis** — insight reports for companies
-8. **Automation-as-a-Service** —替人自动化工作流程
+- Local wallet balances start at **zero**. No fabricated seed capital is created.
+- Runtime state is stored outside the source checkout through `SOVEREIGNSWARM_DATA_DIR`.
+- Live Stripe, crypto and Binance P2P actions are disabled by default.
+- Every live financial mutation requires an explicit feature flag, a one-time approval token, a unique idempotency key and a configured amount ceiling.
+- P2P order creation, payment confirmation and crypto release use separate approval settings.
+- An uncertain provider response leaves funds reserved for reconciliation; it is not automatically retried.
+- The income accumulator creates a local, masked withdrawal draft only. It does not submit a bank, UPI or Binance withdrawal.
+- The CLI status commands do not initiate transfers.
 
 ## Setup
+
+Use Python 3.11 or newer.
+
 ```bash
-cd /home/workspace/SovereignSwarm
-pip install stripe pyyaml httpx
-export STRIPE_SECRET_KEY=sk_...
-python super_agent.py
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install requests PyYAML stripe web3
+cp .env.example .env
 ```
 
-## Bank Account
-Owner will provide Stripe Connect account details for automatic payouts.
+Keep `.env` outside Git and do not put credentials in `config.yaml`. The checked-in `.env.example` contains empty credential fields and leaves all live actions disabled.
 
-## Files
-- `super_agent.py` — Sovereign orchestrator
-- `economy.py` — Wallet, credit, death, payout logic
-- `agent_template.py` — Base worker agent class
-- `config.yaml` — Survival costs, fees, income streams
-- `income_streams/` — Individual income stream implementations
+Run the local regression suite:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## Financial controls
+
+For each live action, configure only the corresponding environment flag and approval token after reviewing the amount, destination and provider behavior. Approval tokens are single-use; rotate the token for every operation. Reuse of an idempotency key or approval token is rejected.
+
+A payout with an uncertain provider outcome remains reserved and requires manual reconciliation. Do not issue a new approval or retry until the original provider transaction is reconciled.
+
+No real payments or transfers are performed by CI.
+
+## Main modules
+
+- `super_agent.py` — orchestration entrypoint.
+- `economy.py` — local wallet state, bounded spending and payout reservation.
+- `financial_guard.py` — one-time approvals and replay-resistant financial-action ledger.
+- `crypto_payout.py` — environment-only crypto/PayPal payout adapter.
+- `bank_transfer.py` — Stripe collection and payout adapter.
+- `binance_p2p_engine.py` — approval-gated P2P actions and read-only market queries.
+- `income_accumulator.py` — local withdrawal-draft tracker.
+- `storage_paths.py` — external runtime-data directory resolver.
+- `secrets_manager.py` — environment-backed secret access; plaintext secret persistence is disabled.
+
+## Important credential notice
+
+This public repository contains tracked configuration and API-key inventory artifacts with non-placeholder credential material. Treat those credentials as potentially compromised and rotate them with their providers. Ignore rules do not remove already tracked files or erase Git history. See [SECURITY.md](SECURITY.md) before using any provider integration.
 
 ## Engineering roadmap
 
