@@ -51,7 +51,7 @@ def reserve_financial_action(
     if not math.isfinite(max_amount) or max_amount <= 0 or amount_value > max_amount:
         raise ValueError("Financial amount exceeds the configured limit")
 
-    token_hash = hashlib.sha256(f"{action}:{approval_token}".encode()).hexdigest()
+    token_hash = hashlib.sha256(f"{token_var}:{approval_token}".encode()).hexdigest()
     path = database_path or _database_path(current_env)
     Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=10)
