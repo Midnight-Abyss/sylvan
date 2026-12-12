@@ -1,6 +1,6 @@
 """
-SovereignSwarm Economy Engine v2
-• State via DuckDB (not JSON pickle hacks)
+SovereignSwarm Economy Engine v3
+• Atomic JSON state with legacy state.duckdb read compatibility
 • Proper locking (not file-overwrite races)
 • Real Stripe payout stub (pay_out_to_bank called correctly)
 • deduct_survival_cost called every work cycle
@@ -17,6 +17,7 @@ SWARM_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = data_file("state.json")
 LEGACY_STATE_FILE = data_file("state.duckdb")
 AUDIT_FILE = data_file("audit.jsonl")
+LOCK_FILE = data_file(".lock")
 def _positive_env(name: str, default: float, minimum: float = 0.0) -> float:
     try:
         value = float(os.environ.get(name, default))
