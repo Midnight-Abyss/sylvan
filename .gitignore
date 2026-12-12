@@ -12,3 +12,11 @@ node_modules/
 .DS_Store
 *.pem
 *.key
+
+# Runtime state and secrets (never commit)
+.secrets/
+*.enc
+*.duckdb
+*.jsonl
+api_keys_sold.json
+payout_ledger.json
