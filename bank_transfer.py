@@ -1,5 +1,6 @@
 """Stripe collection and payout adapters with one-time approval and replay protection."""
 import os
+import math
 import stripe
 
 from financial_guard import mark_financial_action, reserve_financial_action
@@ -23,6 +24,8 @@ def check_stripe_ready():
 
 def pay_to_bank(amount_usd: float, approval_token=None, idempotency_key=None) -> dict:
     """Transfer money only after a one-time approval and durable reservation."""
+    if not isinstance(amount_usd, (int, float)) or isinstance(amount_usd, bool) or not math.isfinite(float(amount_usd)) or amount_usd <= 0:
+        return {"success": False, "error": "Payout amount must be finite and positive"}
     cfg = get_stripe_config()
     ready, message = check_stripe_ready()
     if not ready:
