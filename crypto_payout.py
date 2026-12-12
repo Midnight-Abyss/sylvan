@@ -3,7 +3,7 @@ SovereignSwarm — Crypto Payout Engine
 Supports BNB Smart Chain (BEP20), TRON (TRC20), Ethereum (ERC20).
 Owner sets their wallet address in config.yaml. Private key goes in Zo Settings.
 """
-import os, json, time, yaml
+import os, json, time, yaml, hmac
 from datetime import datetime
 from dataclasses import dataclass
 
@@ -64,8 +64,6 @@ BNB_RECEIVING_ADDRESS = os.environ.get(
 
 # ── BNB Chain Config ────────────────────────────────────────────────────────
 BNB_CFG_FILE = os.path.join(os.path.dirname(__file__), "config.yaml")
-BNB_SECRETS_FILE = os.path.join(os.path.dirname(__file__), ".secrets", "secrets.enc")
-
 def _load_bnb_config() -> dict:
     try:
         with open(BNB_CFG_FILE) as f:
@@ -75,15 +73,9 @@ def _load_bnb_config() -> dict:
         return {}
 
 def _load_bnb_secrets() -> dict:
-    secrets = {}
-    if os.path.exists(BNB_SECRETS_FILE):
-        with open(BNB_SECRETS_FILE) as f:
-            for line in f:
-                line = line.strip()
-                if "=" in line:
-                    k, v = line.split("=", 1)
-                    secrets[k] = v
-    return secrets
+    from secrets_manager import load_secret
+    value = load_secret("BNB_PRIVATE_KEY")
+    return {"BNB_PRIVATE_KEY": value} if value else {}
 
 # ── Sender private key (from Zo Settings secrets — never hardcoded) ──────────
 def _sender_privkey() -> str:
@@ -257,7 +249,7 @@ class PayoutResult:
         }
 
 # ── Main payout function ──────────────────────────────────────────────────
-def pay_to_owner(amount_usd: float, method: str = "bnb") -> PayoutResult:
+def pay_to_owner(amount_usd: float, method: str = "bnb", approval_token=None) -> PayoutResult:
     """
     Send `amount_usd` to owner's BNB wallet.
 
@@ -268,6 +260,18 @@ def pay_to_owner(amount_usd: float, method: str = "bnb") -> PayoutResult:
 
     Receiving address: always BNB_RECEIVING_ADDRESS from config.yaml
     """
+    expected_approval = os.environ.get("SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN", "")
+    if (
+        os.environ.get("SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS") != "true"
+        or not expected_approval
+        or not approval_token
+        or not hmac.compare_digest(str(approval_token), expected_approval)
+    ):
+        return PayoutResult(
+            False, amount_usd, method, "", "", 0,
+            "live payout held: explicit per-payout approval is required"
+        )
+
     if amount_usd <= 0:
         return PayoutResult(False, amount_usd, method, "", "", 0, "amount <= 0")
 
