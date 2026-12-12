@@ -317,16 +317,20 @@ def pay_to_owner(
             payout_method = "bnb_native"
 
         if result.get("success"):
-            _add_payout({
-                **result,
-                "amount_usd": float(amount_usd),
-                "fee_usd": fee_usd,
-                "method": payout_method,
-                "idempotency_key": idempotency_key,
-            })
+            ledger_warning = ""
+            try:
+                _add_payout({
+                    **result,
+                    "amount_usd": float(amount_usd),
+                    "fee_usd": fee_usd,
+                    "method": payout_method,
+                    "idempotency_key": idempotency_key,
+                })
+            except Exception:
+                ledger_warning = "payout confirmed; secondary JSON ledger write failed; reconcile using approval database"
             return PayoutResult(
                 True, float(amount_usd), payout_method, result["tx_hash"],
-                result["explorer_url"], fee_usd, ""
+                result["explorer_url"], fee_usd, ledger_warning
             )
         return PayoutResult(
             False, float(amount_usd), payout_method, "", "", fee_usd,
@@ -400,14 +404,18 @@ def pay_to_owner(
             if response.status_code in (200, 201):
                 provider_id = response.json().get("batch_header", {}).get("payout_batch_id", batch_id)
                 mark_financial_action(reservation_id, "succeeded", provider_id)
-                _add_payout({
-                    "batch_id": provider_id,
-                    "amount_usd": float(amount_usd),
-                    "fee_usd": fee,
-                    "method": "paypal",
-                    "idempotency_key": idempotency_key,
-                })
-                return PayoutResult(True, float(amount_usd), "paypal", provider_id, "", fee, "")
+                ledger_warning = ""
+                try:
+                    _add_payout({
+                        "batch_id": provider_id,
+                        "amount_usd": float(amount_usd),
+                        "fee_usd": fee,
+                        "method": "paypal",
+                        "idempotency_key": idempotency_key,
+                    })
+                except Exception:
+                    ledger_warning = "payout confirmed; secondary JSON ledger write failed; reconcile using approval database"
+                return PayoutResult(True, float(amount_usd), "paypal", provider_id, "", fee, ledger_warning)
             mark_financial_action(reservation_id, "unknown")
             return PayoutResult(False, float(amount_usd), method, "", "", fee, "paypal payout outcome requires reconciliation", True)
         except Exception as exc:
