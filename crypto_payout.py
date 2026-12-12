@@ -63,8 +63,12 @@ def _load_ledger() -> dict:
     return {"payouts": [], "pending": [], "failed": []}
 
 def _save_ledger(ledger: dict):
-    with open(LEDGER_FILE, "w") as f:
+    temporary = LEDGER_FILE + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as f:
         json.dump(ledger, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temporary, LEDGER_FILE)
 
 def _add_payout(entry: dict):
     ledger = _load_ledger()
@@ -124,6 +128,10 @@ def _bnb_transfer(
     """Send native BNB only after consuming a one-time payout approval."""
     if not isinstance(to_address, str) or not re.fullmatch(r"0x[a-fA-F0-9]{40}", to_address):
         return {"success": False, "error": "invalid_destination_address"}
+    if not isinstance(amount_usd, (int, float)) or isinstance(amount_usd, bool) or not math.isfinite(float(amount_usd)) or amount_usd <= 0:
+        return {"success": False, "error": "invalid_transfer_amount"}
+    if not isinstance(privkey, str) or not privkey.strip():
+        return {"success": False, "error": "signing_key_unavailable"}
     try:
         reservation_id = reserve_financial_action(
             "crypto_bnb_transfer", amount_usd, approval_token, idempotency_key,
