@@ -1,14 +1,16 @@
-"""
-SovereignSwarm — Real Stripe Bank Transfer
-Pay profits out to the owner's bank account via Stripe Connect.
-"""
-import os, stripe, hmac
+"""Stripe collection and payout adapters with one-time approval and replay protection."""
+import os
+import stripe
+
+from financial_guard import mark_financial_action, reserve_financial_action
+
 
 def get_stripe_config():
     return {
         "secret_key": os.environ.get("STRIPE_SECRET_KEY", ""),
         "master_acct": os.environ.get("STRIPE_MASTER_ACCT", ""),
     }
+
 
 def check_stripe_ready():
     cfg = get_stripe_config()
@@ -18,80 +20,106 @@ def check_stripe_ready():
         return False, "STRIPE_MASTER_ACCT not set"
     return True, "Stripe ready"
 
-def pay_to_bank(amount_usd: float, approval_token=None) -> dict:
-    """
-    Transfer money from Stripe platform to owner's connected bank.
-    Returns dict with status, transfer_id, or error.
-    """
-    expected_approval = os.environ.get("SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN", "")
-    if (
-        os.environ.get("SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS") != "true"
-        or not expected_approval
-        or not approval_token
-        or not hmac.compare_digest(str(approval_token), expected_approval)
-    ):
-        return {"success": False, "error": "Live payout held: explicit per-payout approval is required"}
-    if not isinstance(amount_usd, (int, float)) or amount_usd <= 0 or amount_usd > float(os.environ.get("SOVEREIGNSWARM_MAX_PAYOUT_USD", "100")):
-        return {"success": False, "error": "Payout amount is outside the configured limit"}
+
+def pay_to_bank(amount_usd: float, approval_token=None, idempotency_key=None) -> dict:
+    """Transfer money only after a one-time approval and durable reservation."""
     cfg = get_stripe_config()
-    ready, msg = check_stripe_ready()
+    ready, message = check_stripe_ready()
     if not ready:
-        return {"success": False, "error": msg}
+        return {"success": False, "error": message}
+    try:
+        reservation_id = reserve_financial_action(
+            "stripe_bank_payout",
+            amount_usd,
+            approval_token,
+            idempotency_key,
+            enable_var="SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS",
+            token_var="SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN",
+            max_var="SOVEREIGNSWARM_MAX_PAYOUT_USD",
+        )
+    except (PermissionError, ValueError) as exc:
+        return {"success": False, "error": str(exc)}
 
     try:
         stripe.api_key = cfg["secret_key"]
-
-        # Create a real bank transfer (payout)
         transfer = stripe.Transfer.create(
-            amount=int(amount_usd * 100),   # cents
+            amount=int(round(float(amount_usd) * 100)),
             currency="usd",
             destination=cfg["master_acct"],
             metadata={"source": "SovereignSwarm", "agent": "system"},
+            idempotency_key=idempotency_key,
         )
+        mark_financial_action(reservation_id, "succeeded", transfer.id)
         return {
             "success": True,
             "transfer_id": transfer.id,
-            "amount": amount_usd,
+            "amount": float(amount_usd),
             "destination": cfg["master_acct"],
         }
-    except stripe.error.AuthenticationError:
-        return {"success": False, "error": "Invalid Stripe API key"}
-    except stripe.error.StripeError as e:
-        return {"success": False, "error": str(e)}
+    except stripe.error.StripeError as exc:
+        mark_financial_action(reservation_id, "unknown")
+        return {"success": False, "error": f"Stripe payout outcome requires reconciliation ({type(exc).__name__})"}
+    except Exception as exc:
+        mark_financial_action(reservation_id, "unknown")
+        return {"success": False, "error": f"Payout outcome requires reconciliation ({type(exc).__name__})"}
 
-def create_payment_link(amount_cents: int, product_name: str, agent_id: str) -> str:
-    """Create a Stripe payment link that clients can use to pay agents."""
+
+def create_payment_link(
+    amount_cents: int,
+    product_name: str,
+    agent_id: str,
+    approval_token=None,
+    idempotency_key=None,
+) -> str:
+    """Create a payment link only after an explicit, one-time operator approval."""
     cfg = get_stripe_config()
     if not cfg["secret_key"]:
+        return ""
+    if not isinstance(amount_cents, int) or isinstance(amount_cents, bool) or amount_cents <= 0:
+        return ""
+    if not product_name or not agent_id or len(product_name) > 120 or len(agent_id) > 120:
+        return ""
+
+    try:
+        reservation_id = reserve_financial_action(
+            "stripe_payment_link",
+            amount_cents,
+            approval_token,
+            idempotency_key,
+            enable_var="SOVEREIGNSWARM_ENABLE_LIVE_PAYMENTS",
+            token_var="SOVEREIGNSWARM_PAYMENT_APPROVAL_TOKEN",
+            max_var="SOVEREIGNSWARM_MAX_PAYMENT_CENTS",
+        )
+    except (PermissionError, ValueError):
         return ""
 
     try:
         stripe.api_key = cfg["secret_key"]
-
-        # Create product
         product = stripe.Product.create(
             name=f"SovereignSwarm — {product_name}",
-            metadata={"agent_id": agent_id}
+            metadata={"agent_id": agent_id},
+            idempotency_key=f"{idempotency_key}:product",
         )
-
-        # Create price
         price = stripe.Price.create(
             product=product.id,
             unit_amount=amount_cents,
             currency="usd",
+            idempotency_key=f"{idempotency_key}:price",
         )
-
-        # Create payment link
         link = stripe.PaymentLink.create(
             line_items=[{"price": price.id, "quantity": 1}],
-            metadata={"agent_id": agent_id}
+            metadata={"agent_id": agent_id},
+            idempotency_key=f"{idempotency_key}:link",
         )
+        mark_financial_action(reservation_id, "succeeded", link.id)
         return link.url
-    except stripe.error.StripeError:
+    except Exception:
+        mark_financial_action(reservation_id, "unknown")
         return ""
 
+
 def get_account_balance() -> dict:
-    """Check actual Stripe account balance."""
+    """Read-only Stripe account balance query."""
     cfg = get_stripe_config()
     if not cfg["secret_key"]:
         return {"available": 0, "pending": 0}
@@ -102,5 +130,5 @@ def get_account_balance() -> dict:
             "available": balance.available[0].amount / 100 if balance.available else 0,
             "pending": balance.pending[0].amount / 100 if balance.pending else 0,
         }
-    except:
+    except stripe.error.StripeError:
         return {"available": 0, "pending": 0}
