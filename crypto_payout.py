@@ -308,7 +308,7 @@ def pay_to_owner(
                 "awaiting_manual_transfer; no on-chain transaction was sent"
             )
 
-        fee_usd = _estimate_gas_usd("bnb", NETWORKS["bnb"]["gas_units"])
+        fee_usd = 0.0  # Actual network fees are checked at the signed-transaction boundary.
         if method == "bnb":
             result = _usdt_transfer(BNB_RECEIVING_ADDRESS, amount_usd, privkey, approval_token, idempotency_key)
             payout_method = "usdt_bep20"
