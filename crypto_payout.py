@@ -114,84 +114,114 @@ def _get_token_price_usd(token: str) -> float:
         return 600.0  # fallback BNB price
 
 # ── BNB Smart Chain transfer ────────────────────────────────────────────────
-def _bnb_transfer(to_address: str, amount_usd: float, privkey: str) -> dict:
-    """Send BNB (or BEP20 USDT) to `to_address`. Amount in USD equivalent."""
+def _bnb_transfer(
+    to_address: str,
+    amount_usd: float,
+    privkey: str,
+    approval_token=None,
+    idempotency_key=None,
+) -> dict:
+    """Send native BNB only after consuming a one-time payout approval."""
+    if not isinstance(to_address, str) or not re.fullmatch(r"0x[a-fA-F0-9]{40}", to_address):
+        return {"success": False, "error": "invalid_destination_address"}
     try:
+        reservation_id = reserve_financial_action(
+            "crypto_bnb_transfer", amount_usd, approval_token, idempotency_key,
+            enable_var="SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS",
+            token_var="SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN",
+            max_var="SOVEREIGNSWARM_MAX_PAYOUT_USD",
+        )
+    except (PermissionError, ValueError) as exc:
+        return {"success": False, "error": str(exc)}
+
+    try:
+        from decimal import Decimal
         from web3 import Web3
-        w3 = Web3(Web3.HTTPProvider(NETWORKS["bnb"]["rpc_url"]))
+        w3 = Web3(Web3.HTTPProvider(NETWORKS["bnb"]["rpc_url"], request_kwargs={"timeout": 10}))
         if not w3.is_connected():
+            mark_financial_action(reservation_id, "failed")
             return {"success": False, "error": "bnb_rpc_unreachable"}
 
-        account   = w3.eth.account.from_key(privkey)
-        nonce     = w3.eth.get_transaction_count(account.address)
+        account = w3.eth.account.from_key(privkey)
+        nonce = w3.eth.get_transaction_count(account.address)
         gas_price = w3.eth.gas_price
-
-        # Convert USD → BNB using live price
         bnb_price = _get_token_price_usd("BNB")
-        amount_bnb = amount_usd / bnb_price
-        gas_cost_bnb = gas_price * NETWORKS["bnb"]["gas_units"]
-        amount_after_gas = w3.from_wei(amount_bnb * 1e18 - gas_cost_bnb, "ether")
-
-        if amount_after_gas < 0.001:
-            return {"success": False, "error": f"amount_too_small_after_gas"}
+        amount_bnb = Decimal(str(amount_usd)) / Decimal(str(bnb_price))
+        amount_wei = int(amount_bnb * Decimal(10**18)) - gas_price * NETWORKS["bnb"]["gas_units"]
+        if amount_wei <= 0:
+            mark_financial_action(reservation_id, "failed")
+            return {"success": False, "error": "amount_too_small_after_gas"}
 
         tx = {
-            "to":       Web3.to_checksum_address(to_address),
-            "value":    w3.to_wei(max(amount_after_gas, 0.001), "ether"),
-            "gas":      NETWORKS["bnb"]["gas_units"],
+            "to": Web3.to_checksum_address(to_address),
+            "value": amount_wei,
+            "gas": NETWORKS["bnb"]["gas_units"],
             "gasPrice": gas_price,
-            "nonce":    nonce,
-            "chainId":  56,
+            "nonce": nonce,
+            "chainId": 56,
         }
-        signed  = account.sign_transaction(tx)
+        signed = account.sign_transaction(tx)
         tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
-        return {
-            "success":      True,
-            "tx_hash":      tx_hash.hex(),
-            "explorer_url": f"https://bscscan.com/tx/{tx_hash.hex()}",
-        }
-    except Exception as e:
-        return {"success": False, "error": str(e)}
+        tx_id = tx_hash.hex()
+        mark_financial_action(reservation_id, "succeeded", tx_id)
+        return {"success": True, "tx_hash": tx_id, "explorer_url": f"https://bscscan.com/tx/{tx_id}"}
+    except Exception as exc:
+        mark_financial_action(reservation_id, "unknown")
+        return {"success": False, "error": f"transfer outcome requires reconciliation ({type(exc).__name__})"}
 
-# ── USDT BEP20 transfer ───────────────────────────────────────────────────
-def _usdt_transfer(to_address: str, amount_usd: float, privkey: str) -> dict:
-    """Send USDT (BEP20) via BNB Smart Chain."""
+
+def _usdt_transfer(
+    to_address: str,
+    amount_usd: float,
+    privkey: str,
+    approval_token=None,
+    idempotency_key=None,
+) -> dict:
+    """Send BEP20 USDT only after consuming a one-time payout approval."""
+    if not isinstance(to_address, str) or not re.fullmatch(r"0x[a-fA-F0-9]{40}", to_address):
+        return {"success": False, "error": "invalid_destination_address"}
     try:
+        reservation_id = reserve_financial_action(
+            "crypto_usdt_bep20_transfer", amount_usd, approval_token, idempotency_key,
+            enable_var="SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS",
+            token_var="SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN",
+            max_var="SOVEREIGNSWARM_MAX_PAYOUT_USD",
+        )
+    except (PermissionError, ValueError) as exc:
+        return {"success": False, "error": str(exc)}
+
+    try:
+        from decimal import Decimal
         from web3 import Web3
-        from eth_abi import encode
-        w3  = Web3(Web3.HTTPProvider(NETWORKS["bnb"]["rpc_url"]))
+        w3 = Web3(Web3.HTTPProvider(NETWORKS["bnb"]["rpc_url"], request_kwargs={"timeout": 10}))
         if not w3.is_connected():
+            mark_financial_action(reservation_id, "failed")
             return {"success": False, "error": "bnb_rpc_unreachable"}
 
-        account   = w3.eth.account.from_key(privkey)
-        nonce     = w3.eth.get_transaction_count(account.address)
+        account = w3.eth.account.from_key(privkey)
+        nonce = w3.eth.get_transaction_count(account.address)
         gas_price = w3.eth.gas_price
-
-        USDT_CONTRACT = "0x55d398326f99059fF775485246999027B3197955"
-        to_checksum  = Web3.to_checksum_address(to_address)
-        amount_wei   = int(amount_usd * 1e18)
-
-        # USDT transfer() signature: 0xa9059cbb
+        usdt_contract = "0x55d398326f99059fF775485246999027B3197955"
+        to_checksum = Web3.to_checksum_address(to_address)
+        amount_wei = int(Decimal(str(amount_usd)) * Decimal(10**18))
         data = bytes.fromhex("a9059cbb") + bytes.fromhex(to_checksum[2:]) + amount_wei.to_bytes(32, "big")
-
         tx = {
-            "to":       USDT_CONTRACT,
-            "value":    0,
-            "data":     data.hex(),
-            "gas":      70000,
+            "to": usdt_contract,
+            "value": 0,
+            "data": data.hex(),
+            "gas": 70000,
             "gasPrice": gas_price,
-            "nonce":    nonce,
-            "chainId":  56,
+            "nonce": nonce,
+            "chainId": 56,
         }
-        signed  = account.sign_transaction(tx)
+        signed = account.sign_transaction(tx)
         tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
-        return {
-            "success":      True,
-            "tx_hash":      tx_hash.hex(),
-            "explorer_url": f"https://bscscan.com/tx/{tx_hash.hex()}",
-        }
-    except Exception as e:
-        return {"success": False, "error": str(e)}
+        tx_id = tx_hash.hex()
+        mark_financial_action(reservation_id, "succeeded", tx_id)
+        return {"success": True, "tx_hash": tx_id, "explorer_url": f"https://bscscan.com/tx/{tx_id}"}
+    except Exception as exc:
+        mark_financial_action(reservation_id, "unknown")
+        return {"success": False, "error": f"transfer outcome requires reconciliation ({type(exc).__name__})"}
 
 # ── Payout Result ──────────────────────────────────────────────────────────
 @dataclass
