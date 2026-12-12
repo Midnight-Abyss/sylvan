@@ -347,7 +347,7 @@ def pay_out_to_bank(amount: float, approval_token=None, idempotency_key=None) ->
             log_tx("SYSTEM", TxType.PAYOUT, 0, f"payout_unknown_{idempotency_key}")
             return 0.0
 
-        state["master_wallet"].earn(float(amount))
+        state["master_wallet"].balance_usd += float(amount)
         reservation["status"] = "failed"
         reservation["error"] = result.error
         save_state(state)
