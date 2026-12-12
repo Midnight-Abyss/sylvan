@@ -361,7 +361,7 @@ def pay_to_owner(
         except (PermissionError, ValueError) as exc:
             return PayoutResult(False, float(amount_usd), method, "", "", 0, str(exc))
 
-        fee = round(amount_usd * 0.02 + 0.25, 2)
+        fee = 0.0  # Provider fees are not deducted from the recipient amount here.
         try:
             token_resp = requests.post(
                 "https://api-m.paypal.com/v1/oauth2/token",
@@ -385,7 +385,7 @@ def pay_to_owner(
                 },
                 "items": [{
                     "recipient_type": "EMAIL",
-                    "amount": {"value": f"{amount_usd - fee:.2f}", "currency": "USD"},
+                    "amount": {"value": f"{amount_usd:.2f}", "currency": "USD"},
                     "receiver": PAYPAL_EMAIL,
                     "note": "SovereignSwarm agent earnings",
                 }],
