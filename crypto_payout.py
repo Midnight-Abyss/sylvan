@@ -247,131 +247,132 @@ class PayoutResult:
         }
 
 # ── Main payout function ──────────────────────────────────────────────────
-def pay_to_owner(amount_usd: float, method: str = "bnb", approval_token=None) -> PayoutResult:
-    """
-    Send `amount_usd` to owner's BNB wallet.
+def pay_to_owner(
+    amount_usd: float,
+    method: str = "bnb",
+    approval_token=None,
+    idempotency_key=None,
+) -> PayoutResult:
+    """Prepare or execute a bounded payout; every live transfer consumes one approval."""
+    if not isinstance(amount_usd, (int, float)) or isinstance(amount_usd, bool):
+        return PayoutResult(False, 0, method, "", "", 0, "invalid_amount")
+    if not math.isfinite(float(amount_usd)) or amount_usd <= 0:
+        return PayoutResult(False, float(amount_usd), method, "", "", 0, "amount must be finite and positive")
 
-    Two modes:
-    1. BNB_PRIVATE_KEY set → sends real BNB or USDT on BNB chain automatically
-    2. No private key → marks as 'awaiting_funding'; owner can withdraw via
-       manual transfer using their own wallet
-
-    Receiving address: always BNB_RECEIVING_ADDRESS from config.yaml
-    """
-    expected_approval = os.environ.get("SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN", "")
-    if (
-        os.environ.get("SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS") != "true"
-        or not expected_approval
-        or not approval_token
-        or not hmac.compare_digest(str(approval_token), expected_approval)
-    ):
-        return PayoutResult(
-            False, amount_usd, method, "", "", 0,
-            "live payout held: explicit per-payout approval is required"
-        )
-
-    if amount_usd <= 0:
-        return PayoutResult(False, amount_usd, method, "", "", 0, "amount <= 0")
-
-    # ── BNB / USDT ─────────────────────────────────────────────────────────
-    if method == "bnb":
+    if method in {"bnb", "bnb_native"}:
         if not BNB_RECEIVING_ADDRESS:
-            return PayoutResult(False, amount_usd, "bnb", "", "", 0,
-                                "bnb_receiving_address not set in config.yaml")
+            return PayoutResult(False, amount_usd, method, "", "", 0, "BNB_RECEIVING_ADDRESS is not configured in the environment")
+        privkey = _sender_privkey()
+        if not privkey:
+            return PayoutResult(
+                False, amount_usd, method, "", "", 0,
+                "awaiting_manual_transfer; no on-chain transaction was sent"
+            )
 
-        net         = NETWORKS["bnb"]
-        fee_usd     = _estimate_gas_usd("bnb", net["gas_units"])
-        privkey     = _sender_privkey()
+        fee_usd = _estimate_gas_usd("bnb", NETWORKS["bnb"]["gas_units"])
+        if method == "bnb":
+            result = _usdt_transfer(BNB_RECEIVING_ADDRESS, amount_usd, privkey, approval_token, idempotency_key)
+            payout_method = "usdt_bep20"
+        else:
+            result = _bnb_transfer(BNB_RECEIVING_ADDRESS, amount_usd, privkey, approval_token, idempotency_key)
+            payout_method = "bnb_native"
 
-        if privkey:
-            # Prefer USDT — stable, no price volatility
-            result = _usdt_transfer(BNB_RECEIVING_ADDRESS, amount_usd, privkey)
-            if result["success"]:
-                _add_payout({**result, "amount_usd": amount_usd, "fee_usd": fee_usd, "method": "usdt_bnb"})
-                return PayoutResult(True, amount_usd, "usdt_bnb",
-                                    result["tx_hash"], result["explorer_url"], fee_usd, "")
-            # Fall back to native BNB
-            result = _bnb_transfer(BNB_RECEIVING_ADDRESS, amount_usd, privkey)
-            if result["success"]:
-                _add_payout({**result, "amount_usd": amount_usd, "fee_usd": fee_usd, "method": "bnb"})
-                return PayoutResult(True, amount_usd, "bnb",
-                                    result["tx_hash"], result["explorer_url"], fee_usd, "")
-            return PayoutResult(False, amount_usd, "bnb", "", "", fee_usd, result.get("error", ""))
+        if result.get("success"):
+            _add_payout({
+                **result,
+                "amount_usd": float(amount_usd),
+                "fee_usd": fee_usd,
+                "method": payout_method,
+                "idempotency_key": idempotency_key,
+            })
+            return PayoutResult(
+                True, float(amount_usd), payout_method, result["tx_hash"],
+                result["explorer_url"], fee_usd, ""
+            )
+        return PayoutResult(False, float(amount_usd), payout_method, "", "", fee_usd, result.get("error", "transfer_failed"))
 
-        # No private key — funds accumulate, owner must withdraw manually
+    if method == "tron":
         return PayoutResult(
-            False, amount_usd, "bnb", "", "", fee_usd,
-            f"awaiting_manual_transfer|add BNB_PRIVATE_KEY in Settings > Advanced "
-            f"to auto-transfer.|Your BNB address: {BNB_RECEIVING_ADDRESS}"
+            False, float(amount_usd), method, "", "", 0,
+            "TRON payouts are disabled until a verified signing adapter and reconciliation flow are implemented"
         )
 
-    # ── TRON ────────────────────────────────────────────────────────────
-    if method == "tron" and os.environ.get("TRON_WALLET_ADDRESS"):
-        tron_addr = os.environ["TRON_WALLET_ADDRESS"].strip()
+    if method == "paypal":
+        if not PAYPAL_EMAIL:
+            return PayoutResult(False, float(amount_usd), method, "", "", 0, "PAYPAL_EMAIL is not configured")
+        client_id = os.environ.get("PAYPAL_CLIENT_ID", "")
+        client_secret = os.environ.get("PAYPAL_CLIENT_SECRET", "")
+        if not client_id or not client_secret:
+            return PayoutResult(False, float(amount_usd), method, "", "", 0, "PayPal server credentials are not configured")
         try:
-            import requests
-            payload  = {
-                "owner_address": tron_addr,
-                "to_address":    tron_addr,
-                "amount":        int(amount_usd * 1_000_000),
-                "visible":       True,
-            }
-            headers = {"accept": "application/json", "content-type": "application/json"}
-            resp = requests.post(
-                f"{NETWORKS['tron']['rpc_url']}/wallet/transfer",
-                json=payload, headers=headers, timeout=15,
+            reservation_id = reserve_financial_action(
+                "paypal_payout", amount_usd, approval_token, idempotency_key,
+                enable_var="SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS",
+                token_var="SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN",
+                max_var="SOVEREIGNSWARM_MAX_PAYOUT_USD",
             )
-            data = resp.json()
-            if "txid" in data:
-                _add_payout({**data, "amount_usd": amount_usd, "method": "tron"})
-                return PayoutResult(True, amount_usd, "tron", data["txid"],
-                                    f"https://tronscan.org/#/transaction/{data['txid']}",
-                                    1.0, "")
-        except Exception as e:
-            return PayoutResult(False, amount_usd, "tron", "", "", 1.0, str(e))
+        except (PermissionError, ValueError) as exc:
+            return PayoutResult(False, float(amount_usd), method, "", "", 0, str(exc))
 
-    # ── PayPal ────────────────────────────────────────────────────────────
-    if PAYPAL_EMAIL:
         fee = round(amount_usd * 0.02 + 0.25, 2)
         try:
-            import requests
-            client_id     = os.environ.get("PAYPAL_CLIENT_ID", "")
-            client_secret = os.environ.get("PAYPAL_CLIENT_SECRET", "")
-            if client_id and client_secret:
-                token_resp = requests.post(
-                    "https://api-m.paypal.com/v1/oauth2/token",
-                    data={"grant_type": "client_credentials"},
-                    auth=(client_id, client_secret),
-                    headers={"accept": "application/json"}, timeout=10,
-                )
-                token = token_resp.json().get("access_token")
-                if token:
-                    payout = {
-                        "sender_batch_header": {
-                            "sender_batch_id": f"swarm_{int(time.time())}",
-                            "email_subject":    "SovereignSwarm Earnings",
-                        },
-                        "items": [{
-                            "recipient_type": "EMAIL",
-                            "amount":         {"value": f"{amount_usd - fee:.2f}", "currency": "USD"},
-                            "receiver":       PAYPAL_EMAIL,
-                            "note":           "SovereignSwarm agent earnings",
-                        }]
-                    }
-                    r = requests.post(
-                        "https://api-m.paypal.com/v1/payments/payouts",
-                        json=payout,
-                        headers={"Authorization": f"Bearer {token}", "content-type": "application/json"},
-                        timeout=15,
-                    )
-                    if r.status_code in (200, 201):
-                        batch_id = r.json().get("batch_header", {}).get("payout_batch_id", "")
-                        _add_payout({"batch_id": batch_id, "amount_usd": amount_usd, "fee_usd": fee, "method": "paypal"})
-                        return PayoutResult(True, amount_usd, "paypal", batch_id, "", fee, "")
-        except Exception as e:
-            return PayoutResult(False, amount_usd, "paypal", "", "", fee, str(e))
+            token_resp = requests.post(
+                "https://api-m.paypal.com/v1/oauth2/token",
+                data={"grant_type": "client_credentials"},
+                auth=(client_id, client_secret),
+                headers={"accept": "application/json"},
+                timeout=10,
+                allow_redirects=False,
+            )
+            token_resp.raise_for_status()
+            access_token = token_resp.json().get("access_token")
+            if not access_token:
+                mark_financial_action(reservation_id, "failed")
+                return PayoutResult(False, float(amount_usd), method, "", "", fee, "paypal_authentication_failed")
 
-    return PayoutResult(False, amount_usd, method, "", "", 0, "no_payout_method_configured")
+            batch_id = "swarm_" + hashlib.sha256(idempotency_key.encode()).hexdigest()[:24]
+            payout = {
+                "sender_batch_header": {
+                    "sender_batch_id": batch_id,
+                    "email_subject": "SovereignSwarm Earnings",
+                },
+                "items": [{
+                    "recipient_type": "EMAIL",
+                    "amount": {"value": f"{amount_usd - fee:.2f}", "currency": "USD"},
+                    "receiver": PAYPAL_EMAIL,
+                    "note": "SovereignSwarm agent earnings",
+                }],
+            }
+            response = requests.post(
+                "https://api-m.paypal.com/v1/payments/payouts",
+                json=payout,
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "content-type": "application/json",
+                    "PayPal-Request-Id": batch_id,
+                },
+                timeout=15,
+                allow_redirects=False,
+            )
+            if response.status_code in (200, 201):
+                provider_id = response.json().get("batch_header", {}).get("payout_batch_id", batch_id)
+                mark_financial_action(reservation_id, "succeeded", provider_id)
+                _add_payout({
+                    "batch_id": provider_id,
+                    "amount_usd": float(amount_usd),
+                    "fee_usd": fee,
+                    "method": "paypal",
+                    "idempotency_key": idempotency_key,
+                })
+                return PayoutResult(True, float(amount_usd), "paypal", provider_id, "", fee, "")
+            mark_financial_action(reservation_id, "unknown")
+            return PayoutResult(False, float(amount_usd), method, "", "", fee, "paypal payout outcome requires reconciliation")
+        except Exception as exc:
+            mark_financial_action(reservation_id, "unknown")
+            return PayoutResult(False, float(amount_usd), method, "", "", fee, f"payout outcome requires reconciliation ({type(exc).__name__})")
+
+    return PayoutResult(False, float(amount_usd), method, "", "", 0, "unsupported_payout_method")
+
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
 if __name__ == "__main__":
