@@ -234,3 +234,137 @@ def fail_stripe_event(
         raise
     finally:
         connection.close()
+
+
+def persist_stripe_reconciliation_and_complete(
+    database_path: str,
+    event_id: str,
+    worker_id: str,
+    evidence: dict[str, str],
+    *,
+    now: int | None = None,
+) -> bool:
+    """Atomically persist verified provider evidence and complete its active lease.
+
+    Evidence is inserted under the inbox event's unique ID. A stale or foreign
+    lease cannot persist evidence. This records reconciliation only; it never
+    mutates wallet balances, revenue, payouts, or any financial ledger.
+    """
+    import hashlib
+    import json
+
+    current = int(time.time()) if now is None else now
+    if not isinstance(current, int) or isinstance(current, bool) or current < 0:
+        raise ValueError("Current time must be a non-negative integer")
+    if not isinstance(event_id, str) or not event_id or not isinstance(worker_id, str) or not _WORKER_ID.fullmatch(worker_id):
+        raise ValueError("A valid event ID and worker ID are required")
+    if not isinstance(evidence, dict):
+        raise ValueError("Verified reconciliation evidence is required")
+
+    required = {
+        "event_id", "event_type", "provider_object_id",
+        "provider_object_type", "verified_state", "provider_object_sha256",
+    }
+    if set(evidence) != required or any(
+        not isinstance(value, str) or not value or len(value) > 256
+        for value in evidence.values()
+    ):
+        raise ValueError("Reconciliation evidence fields are invalid")
+    digest = evidence["provider_object_sha256"]
+    if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+        raise ValueError("Provider object digest must be a lowercase SHA-256 hex digest")
+    if evidence["event_id"] != event_id:
+        raise ValueError("Evidence event ID does not match the inbox event")
+
+    connection = _connect(database_path)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            """
+            SELECT event_type, payload_json FROM stripe_event_inbox
+            WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
+              AND lease_until IS NOT NULL AND lease_until > ?
+            """,
+            (event_id, worker_id, current),
+        ).fetchone()
+        if row is None:
+            connection.rollback()
+            return False
+
+        try:
+            event = json.loads(row[1])
+            event_object = event.get("data", {}).get("object", {})
+        except (TypeError, ValueError, AttributeError):
+            raise ValueError("Stored inbox event payload is invalid") from None
+        if (
+            row[0] != evidence["event_type"]
+            or event.get("id") != event_id
+            or event.get("type") != evidence["event_type"]
+            or not isinstance(event_object, dict)
+            or event_object.get("id") != evidence["provider_object_id"]
+        ):
+            raise ValueError("Reconciliation evidence does not match the stored event")
+
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS stripe_reconciliation_evidence (
+                event_id TEXT PRIMARY KEY,
+                event_type TEXT NOT NULL,
+                provider_object_id TEXT NOT NULL,
+                provider_object_type TEXT NOT NULL,
+                verified_state TEXT NOT NULL,
+                provider_object_sha256 TEXT NOT NULL
+                    CHECK (length(provider_object_sha256) = 64),
+                verified_at INTEGER NOT NULL,
+                FOREIGN KEY (event_id) REFERENCES stripe_event_inbox(event_id)
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO stripe_reconciliation_evidence
+                (event_id, event_type, provider_object_id, provider_object_type,
+                 verified_state, provider_object_sha256, verified_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event_id, evidence["event_type"], evidence["provider_object_id"],
+                evidence["provider_object_type"], evidence["verified_state"],
+                digest, current,
+            ),
+        )
+        stored = connection.execute(
+            """
+            SELECT event_type, provider_object_id, provider_object_type,
+                   verified_state, provider_object_sha256
+            FROM stripe_reconciliation_evidence WHERE event_id = ?
+            """,
+            (event_id,),
+        ).fetchone()
+        expected = (
+            evidence["event_type"], evidence["provider_object_id"],
+            evidence["provider_object_type"], evidence["verified_state"], digest,
+        )
+        if stored != expected:
+            raise ValueError("Conflicting reconciliation evidence already exists")
+
+        cursor = connection.execute(
+            """
+            UPDATE stripe_event_inbox
+            SET status = 'processed', lease_owner = NULL, lease_until = NULL,
+                last_error = NULL
+            WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
+              AND lease_until IS NOT NULL AND lease_until > ?
+            """,
+            (event_id, worker_id, current),
+        )
+        if cursor.rowcount != 1:
+            connection.rollback()
+            return False
+        connection.commit()
+        return True
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
