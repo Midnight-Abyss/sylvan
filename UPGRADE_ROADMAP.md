@@ -75,3 +75,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Once the attempt budget is exhausted, an abandoned event transitions to terminal `failed` state, clears its lease, and records a bounded operational reason instead of cycling indefinitely.
 - Retry delay after a lease expiry is anchored to the expiry timestamp and uses the configured capped exponential policy.
 - Added deterministic regression coverage for repeated worker crashes and retry-policy bounds. This remains inbox delivery infrastructure only; no payment state is mutated.
+
+
+## Implementation update — 2026-12-13 (provider-object reconciliation gate)
+
+- Added a pure reconciliation validator for supported Stripe payment-intent, invoice, checkout-session and charge events.
+- The validator requires a separately fetched provider object, matching object ID/type, and provider-specific paid/captured state; webhook payload assertions alone are insufficient.
+- It has no network or financial side effects. The caller must use an authenticated Stripe API client and must not complete an inbox event or perform a financial mutation unless validation succeeds.
+- Automated provider fetching, event-to-object retrieval, and transactional integration with the financial ledger remain open.
