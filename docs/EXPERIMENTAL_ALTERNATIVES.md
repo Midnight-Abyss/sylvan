@@ -19,3 +19,7 @@ Finish accounting semantics and local append-only ledger before queue wiring. Qu
 
 ## Acceptance
 Balanced journal, immutable evidence, idempotent posting, explicit reversals, provider object retrieval, no payout automation.
+
+## AWS emerging capability to evaluate
+
+- **Aurora DSQL (Mumbai):** a serverless distributed SQL experiment for high availability, not an automatic substitute for the current transactional ledger design. AWS announced PL/pgSQL support and point-in-time recovery in December 2026. Test schema/migration and transaction behavior against the exact ledger invariants before any adoption; no payment side effect is part of this experiment. See https://aws.amazon.com/about-aws/whats-new/2026/11/aurora-dsql-plpgsql-support/ and https://aws.amazon.com/about-aws/whats-new/2026/12/aurora-dsql-point-in-time-recovery/.
