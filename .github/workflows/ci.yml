@@ -1,4 +1,4 @@
-name: SovereignSwarm CI
+name: Sylvan | Security Controls CI
 
 on:
   push:
