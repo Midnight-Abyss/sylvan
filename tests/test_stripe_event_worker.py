@@ -104,10 +104,6 @@ class StripeEventWorkerTests(unittest.TestCase):
                 db, claimed[0].event_id, "worker-a", "late failure", now=1004
             ))
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 
 def test_retry_backoff_is_exponential_and_capped():
     with tempfile.TemporaryDirectory() as directory:
@@ -129,3 +125,7 @@ def test_retry_backoff_is_exponential_and_capped():
         ) == "pending"
         assert claim_pending_stripe_events(db, "worker-d", now=2047) == []
         assert len(claim_pending_stripe_events(db, "worker-d", now=2048)) == 1
+
+
+if __name__ == "__main__":
+    unittest.main()
