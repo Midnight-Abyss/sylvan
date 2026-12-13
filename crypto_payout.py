@@ -3,7 +3,7 @@ SovereignSwarm — Crypto Payout Engine
 Supports BNB Smart Chain (BEP20), TRON (TRC20), Ethereum (ERC20).
 Owner sets their wallet address in config.yaml. Private key goes in Zo Settings.
 """
-import os, json, time, yaml, hmac
+import os, json, time, yaml, hmac, math
 from datetime import datetime
 from dataclasses import dataclass
 from storage_paths import data_file
@@ -261,6 +261,17 @@ def pay_to_owner(amount_usd: float, method: str = "bnb", approval_token=None) ->
 
     Receiving address: always BNB_RECEIVING_ADDRESS from config.yaml
     """
+    if (
+        isinstance(amount_usd, bool)
+        or not isinstance(amount_usd, (int, float))
+        or not math.isfinite(amount_usd)
+        or amount_usd <= 0
+    ):
+        return PayoutResult(False, 0.0, str(method), "", "", 0, "amount must be a finite positive number")
+
+    if method not in {"bnb", "tron", "paypal"}:
+        return PayoutResult(False, amount_usd, str(method), "", "", 0, "unsupported_payout_method")
+
     expected_approval = os.environ.get("SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN", "")
     if (
         os.environ.get("SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS") != "true"
@@ -293,13 +304,13 @@ def pay_to_owner(amount_usd: float, method: str = "bnb", approval_token=None) ->
                 _add_payout({**result, "amount_usd": amount_usd, "fee_usd": fee_usd, "method": "usdt_bnb"})
                 return PayoutResult(True, amount_usd, "usdt_bnb",
                                     result["tx_hash"], result["explorer_url"], fee_usd, "")
-            # Fall back to native BNB
-            result = _bnb_transfer(BNB_RECEIVING_ADDRESS, amount_usd, privkey)
-            if result["success"]:
-                _add_payout({**result, "amount_usd": amount_usd, "fee_usd": fee_usd, "method": "bnb"})
-                return PayoutResult(True, amount_usd, "bnb",
-                                    result["tx_hash"], result["explorer_url"], fee_usd, "")
-            return PayoutResult(False, amount_usd, "bnb", "", "", fee_usd, result.get("error", ""))
+            # Do not switch assets after an ambiguous provider failure. The
+            # original request may have been broadcast even if its response
+            # was lost; automatic fallback could create a duplicate payout.
+            return PayoutResult(
+                False, amount_usd, "usdt_bnb", "", "", fee_usd,
+                "USDT payout result is not confirmed; reconcile provider state before retrying."
+            )
 
         # No private key — funds accumulate, owner must withdraw manually
         return PayoutResult(
@@ -334,7 +345,7 @@ def pay_to_owner(amount_usd: float, method: str = "bnb", approval_token=None) ->
             return PayoutResult(False, amount_usd, "tron", "", "", 1.0, str(e))
 
     # ── PayPal ────────────────────────────────────────────────────────────
-    if PAYPAL_EMAIL:
+    if method == "paypal" and PAYPAL_EMAIL:
         fee = round(amount_usd * 0.02 + 0.25, 2)
         try:
             import requests
