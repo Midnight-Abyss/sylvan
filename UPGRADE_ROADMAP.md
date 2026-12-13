@@ -9,13 +9,13 @@ Turn the agent economy into a bounded, auditable automation system. Money moveme
 1. Keep automatic payouts disabled by default and require per-transfer approval. **Existing safeguards documented.**
 2. Review tracked runtime databases, logs and secret-related artifacts locally. Their contents were not fetched during this pass. Rotate any exposed credentials and decide on a separately reviewed history cleanup. **Operator action required.**
 3. Ensure runtime state, logs, API-key inventories and secrets remain outside the source checkout.
-4. Fail closed when payment settlement, approval or idempotency evidence is missing.
+4. Fail closed when payment settlement, approval or idempotency evidence is missing. **Crypto payout rejects non-finite/boolean amounts and unknown methods; it no longer switches from a failed USDT transfer to native BNB automatically, avoiding duplicate-value payouts after ambiguous provider failures.**
 
 ### P1 — Payment integrity
-1. Add signed Stripe webhook verification with timestamp and replay protection.
-2. Make revenue recognition depend on verified settlement, not payment-link creation or API fetches.
-3. Add idempotent payout requests, two-person approval and reconciliation.
-4. Add append-only audit events for wallet credits, debits, transfers and agent lifecycle changes.
+1. Add signed Stripe webhook verification with timestamp and replay protection.\n2. Add provider-state reconciliation for ambiguous broadcast/timeout outcomes before any retry or alternate-asset payout.
+3. Make revenue recognition depend on verified settlement, not payment-link creation or API fetches.
+4. Add idempotent payout requests, two-person approval and reconciliation.
+5. Add append-only audit events for wallet credits, debits, transfers and agent lifecycle changes.
 
 ### P2 — Agent containment
 1. Define per-agent CPU, memory, request, spend and time budgets.
