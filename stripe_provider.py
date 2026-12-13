@@ -2,10 +2,13 @@
 
 The caller supplies an already-authenticated StripeClient. This adapter fetches
 only the object referenced by the authenticated webhook event and validates
-its current provider state. It does not complete inbox leases or mutate money.
+its current provider state. It returns metadata plus a digest of the fetched
+object; it does not complete inbox leases or mutate money.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -31,7 +34,7 @@ def fetch_and_validate_stripe_event_object(
     event: dict[str, Any],
     stripe_client: Any,
 ) -> dict[str, str]:
-    """Fetch the event's object using StripeClient and validate settled state.
+    """Fetch and validate a provider object, returning a stable object digest.
 
     Expected client interface is the official Stripe Python SDK StripeClient:
     client.v1.<resource>.retrieve(object_id). The Stripe secret must be supplied
@@ -63,8 +66,22 @@ def fetch_and_validate_stripe_event_object(
         provider_object = dict(provider_object)
     else:
         raise StripeProviderRetrievalError("Stripe SDK returned an unsupported object representation")
+    if not isinstance(provider_object, dict):
+        raise StripeProviderRetrievalError("Stripe SDK returned an unsupported object representation")
 
     try:
-        return validate_stripe_event_object(event, provider_object)
+        canonical_object = json.dumps(
+            provider_object, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+        raise StripeProviderRetrievalError(
+            "Stripe object cannot be represented for evidence hashing"
+        ) from exc
+
+    try:
+        evidence = validate_stripe_event_object(event, provider_object)
     except StripeReconciliationError as exc:
         raise StripeProviderRetrievalError("Fetched Stripe object failed event reconciliation") from exc
+    evidence["provider_object_sha256"] = hashlib.sha256(canonical_object).hexdigest()
+    return evidence
