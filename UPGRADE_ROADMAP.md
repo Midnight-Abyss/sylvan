@@ -48,3 +48,12 @@ No credentials or runtime state in source, verified settlement before revenue, a
 - This is an authentication/replay-control primitive only. It does not credit balances, confirm settlement, or authorize payouts; provider-object reconciliation and integration into the payment lifecycle remain open.
 
 This slice is committed to `main`. CI and regression-test status are tracked in the implementation batch report; unresolved higher-priority roadmap items remain open.
+
+
+## Provider webhook ingestion hardening (implemented)
+
+- Added `stripe_event_ingress.py` as a framework-independent ingress boundary.
+- The exact raw request bytes are signature-verified before UTF-8/JSON parsing.
+- Authenticated event envelopes are persisted to a SQLite inbox with a unique event ID and a `pending` status; duplicate deliveries are idempotent.
+- Inbox persistence is intentionally separate from payment fulfilment. A worker must claim/process pending records with transactional state transitions and reconcile the provider object before recording any financial effect.
+- Remaining integration: mount this function in the deployed provider HTTP endpoint, add worker lease/retry/dead-letter handling, and reconcile event outcomes against provider API state. Do not treat webhook receipt as settlement.
