@@ -68,6 +68,9 @@ def claim_pending_stripe_events(
     *,
     limit: int = 10,
     lease_seconds: int = 60,
+    max_attempts: int = 5,
+    retry_base_seconds: int = 5,
+    retry_max_seconds: int = 3600,
     now: int | None = None,
 ) -> list[ClaimedStripeEvent]:
     """Atomically lease pending events and reclaim expired worker leases."""
@@ -77,6 +80,12 @@ def claim_pending_stripe_events(
         raise ValueError("Worker batch limit must be between 1 and 100")
     if not isinstance(lease_seconds, int) or isinstance(lease_seconds, bool) or not 5 <= lease_seconds <= 3600:
         raise ValueError("Lease duration must be between 5 and 3600 seconds")
+    if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= 100:
+        raise ValueError("max_attempts must be between 1 and 100")
+    if not isinstance(retry_base_seconds, int) or isinstance(retry_base_seconds, bool) or not 1 <= retry_base_seconds <= 3600:
+        raise ValueError("retry_base_seconds must be between 1 and 3600")
+    if not isinstance(retry_max_seconds, int) or isinstance(retry_max_seconds, bool) or not retry_base_seconds <= retry_max_seconds <= 86400:
+        raise ValueError("retry_max_seconds must be between retry_base_seconds and 86400")
     current = int(time.time()) if now is None else now
     if not isinstance(current, int) or isinstance(current, bool) or current < 0:
         raise ValueError("Current time must be a non-negative integer")
@@ -87,11 +96,20 @@ def claim_pending_stripe_events(
         connection.execute(
             """
             UPDATE stripe_event_inbox
-            SET status = 'pending', lease_owner = NULL, lease_until = NULL,
-                next_attempt_at = lease_until + MIN(3600, 5 * (1 << MIN(attempt_count - 1, 9)))
+            SET status = CASE WHEN attempt_count >= ? THEN 'failed' ELSE 'pending' END,
+                lease_owner = NULL,
+                next_attempt_at = CASE
+                    WHEN attempt_count >= ? THEN NULL
+                    ELSE lease_until + MIN(?, ? * (1 << MIN(attempt_count - 1, 20)))
+                END,
+                last_error = CASE
+                    WHEN attempt_count >= ? THEN 'worker lease expired; retry limit exhausted'
+                    ELSE 'worker lease expired'
+                END,
+                lease_until = NULL
             WHERE status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ?
             """,
-            (current,),
+            (max_attempts, max_attempts, retry_max_seconds, retry_base_seconds, max_attempts, current),
         )
         rows = connection.execute(
             """
