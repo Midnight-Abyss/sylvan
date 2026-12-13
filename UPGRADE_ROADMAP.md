@@ -94,3 +94,12 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - The Stripe client and secret remain caller-managed. This adapter does not complete inbox leases, book revenue, credit balances, or trigger payouts.
 - Added mocked tests for all four supported resource types, object mismatch, unsupported events and provider API failures.
 - Still open: transactional persistence of reconciliation evidence with inbox completion and an idempotent financial ledger mutation. No financial effect is enabled by this change.
+
+
+## Implementation update — 2026-12-13 (atomic Stripe reconciliation evidence)
+
+- Added a provider-object SHA-256 digest to the authenticated retrieval result. The digest is computed from deterministic JSON serialization of the fetched Stripe object; the full provider object is not persisted.
+- Added `persist_stripe_reconciliation_and_complete()`. It validates the evidence against the immutable inbox event, requires the current worker's unexpired lease, and writes one event-keyed reconciliation record while transitioning the inbox event to `processed` in a single SQLite transaction.
+- A failed completion rolls back the evidence insert. A stale or foreign lease cannot persist evidence. The event ID primary key prevents a second evidence record for the same event.
+- Added regression tests for successful atomic completion, wrong worker, expired lease, event/evidence mismatch, malformed digest and transaction rollback.
+- This is durable provider-reconciliation evidence only. It does not credit wallets, recognize revenue, release reserved funds or initiate payouts. The financial ledger and any revenue-recognition policy remain separate P0 work; no live financial effect is enabled.
