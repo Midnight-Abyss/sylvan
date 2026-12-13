@@ -294,9 +294,13 @@ def pay_to_owner(
 ) -> PayoutResult:
     """Prepare or execute a bounded payout; every live transfer consumes one approval."""
     if not isinstance(amount_usd, (int, float)) or isinstance(amount_usd, bool):
-        return PayoutResult(False, 0, method, "", "", 0, "invalid_amount")
-    if not math.isfinite(float(amount_usd)) or amount_usd <= 0:
-        return PayoutResult(False, float(amount_usd), method, "", "", 0, "amount must be finite and positive")
+        return PayoutResult(False, 0, method, "", "", 0, "amount must be finite and positive")
+    try:
+        amount_value = float(amount_usd)
+    except (OverflowError, TypeError, ValueError):
+        return PayoutResult(False, 0, method, "", "", 0, "amount must be finite and positive")
+    if not math.isfinite(amount_value) or amount_value <= 0:
+        return PayoutResult(False, amount_value, method, "", "", 0, "amount must be finite and positive")
 
     if method in {"bnb", "bnb_native"}:
         if not BNB_RECEIVING_ADDRESS:
