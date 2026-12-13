@@ -26,5 +26,47 @@ class SecurityControlsTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             save_secret("TEST_SERVICE_TOKEN", "never-write-this")
 
+    def test_crypto_payout_rejects_non_finite_and_boolean_amounts(self):
+        from crypto_payout import pay_to_owner
+
+        with patch.dict(os.environ, {
+            "SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS": "true",
+            "SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN": "test-approval",
+        }):
+            for amount in (float("nan"), float("inf"), float("-inf"), True, 0, -1):
+                with self.subTest(amount=amount):
+                    result = pay_to_owner(amount, "bnb", approval_token="test-approval")
+                    self.assertFalse(result.success)
+                    self.assertIn("finite positive", result.error)
+
+    def test_crypto_payout_rejects_unknown_method(self):
+        from crypto_payout import pay_to_owner
+
+        with patch.dict(os.environ, {
+            "SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS": "true",
+            "SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN": "test-approval",
+        }):
+            result = pay_to_owner(10.0, "fallback", approval_token="test-approval")
+            self.assertFalse(result.success)
+            self.assertEqual(result.error, "unsupported_payout_method")
+
+    def test_failed_usdt_transfer_never_falls_back_to_native_bnb(self):
+        from unittest.mock import patch
+        import crypto_payout
+
+        with patch.dict(os.environ, {
+            "SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS": "true",
+            "SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN": "test-approval",
+        }):
+            with patch.object(crypto_payout, "BNB_RECEIVING_ADDRESS", "0x" + "1" * 40), \
+                 patch.object(crypto_payout, "_estimate_gas_usd", return_value=0.1), \
+                 patch.object(crypto_payout, "_sender_privkey", return_value="test-key"), \
+                 patch.object(crypto_payout, "_usdt_transfer", return_value={"success": False, "error": "timeout"}), \
+                 patch.object(crypto_payout, "_bnb_transfer") as native_transfer:
+                result = crypto_payout.pay_to_owner(10.0, "bnb", approval_token="test-approval")
+                self.assertFalse(result.success)
+                self.assertIn("reconcile provider state", result.error)
+                native_transfer.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
