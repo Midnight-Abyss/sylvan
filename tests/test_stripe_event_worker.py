@@ -56,10 +56,11 @@ class StripeEventWorkerTests(unittest.TestCase):
             self._insert(db)
             first = claim_pending_stripe_events(db, "worker-a", now=1000)
             self.assertEqual(fail_stripe_event(db, first[0].event_id, "worker-a", "temporary", max_attempts=2, now=1001), "pending")
-            second = claim_pending_stripe_events(db, "worker-b", now=1001)
+            self.assertEqual(claim_pending_stripe_events(db, "worker-b", now=1005), [])
+            second = claim_pending_stripe_events(db, "worker-b", now=1006)
             self.assertEqual(second[0].attempt_count, 2)
-            self.assertEqual(fail_stripe_event(db, second[0].event_id, "worker-b", "terminal", max_attempts=2, now=1002), "failed")
-            self.assertEqual(claim_pending_stripe_events(db, "worker-c", now=1002), [])
+            self.assertEqual(fail_stripe_event(db, second[0].event_id, "worker-b", "terminal", max_attempts=2, now=1007), "failed")
+            self.assertEqual(claim_pending_stripe_events(db, "worker-c", now=2000), [])
 
     def test_worker_input_bounds_are_enforced(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -105,3 +106,26 @@ class StripeEventWorkerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_retry_backoff_is_exponential_and_capped():
+    with tempfile.TemporaryDirectory() as directory:
+        db = str(Path(directory) / "inbox.sqlite3")
+        _ = None
+        StripeEventWorkerTests()._insert(db)
+        first = claim_pending_stripe_events(db, "worker-a", now=2000)
+        assert fail_stripe_event(db, first[0].event_id, "worker-a", "temporary", now=2001) == "pending"
+        assert claim_pending_stripe_events(db, "worker-b", now=2005) == []
+        second = claim_pending_stripe_events(db, "worker-b", now=2006)
+        assert len(second) == 1
+        assert fail_stripe_event(db, second[0].event_id, "worker-b", "temporary", now=2007) == "pending"
+        assert claim_pending_stripe_events(db, "worker-c", now=2016) == []
+        third = claim_pending_stripe_events(db, "worker-c", now=2027)
+        assert len(third) == 1
+        assert fail_stripe_event(
+            db, third[0].event_id, "worker-c", "temporary",
+            retry_base_seconds=10, retry_max_seconds=20, now=2028
+        ) == "pending"
+        assert claim_pending_stripe_events(db, "worker-d", now=2047) == []
+        assert len(claim_pending_stripe_events(db, "worker-d", now=2048)) == 1
