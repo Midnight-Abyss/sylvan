@@ -111,3 +111,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - **P1 — Provider operations:** mount the webhook ASGI app behind the actual deployment ingress, add multi-operator approval, and test uncertain transfer recovery against a provider sandbox. These are not marked complete because no deployment or provider credentials are configured here.
 - **P2 — Agent containment:** enforce per-agent resource/spend budgets, outbound allowlists, process/container isolation, cancellation and rollback.
 - **P3 — Autonomous evolution:** version/evaluate changes and require promotion/rollback gates. No autonomous self-modification or live payouts are enabled.
+
+
+## Implementation update — 2026-12-14 (leased reconciliation processor)
+
+- Added a worker orchestration function that consumes one claimed inbox lease, validates the stored event identity/type, fetches the referenced object through the injected authenticated Stripe SDK client, applies the strict provider-state validator, and atomically persists evidence while completing the lease.
+- Provider/reconciliation errors are reduced to bounded exception-class labels before retry/dead-letter handling. Stale leases return an explicit lease-lost result.
+- Added integration-style tests for successful provider reconciliation and failed provider retrieval/retry behavior.
+- This closes the event-to-provider-evidence processing gap. It deliberately does not create financial ledger entries: customer/account mapping, event-family deduplication policy, amount/currency handling, refund/reversal policy and financial authorization must be designed before money can move.
