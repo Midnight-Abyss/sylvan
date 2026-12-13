@@ -35,3 +35,11 @@ Prioritize security and payment controls, but continue independent test, audit a
 
 ## Exit criteria
 No credentials or runtime state in source, verified settlement before revenue, approval and reconciliation before payouts, and bounded agents with a working stop control.
+
+
+## Implementation update — 2026-12-13
+
+### Financial action metadata validation
+- Bound action names and provider references to printable, length-limited values before persisting them. Existing one-time approval and idempotency gates remain intact.
+
+This slice is committed to `main`. CI and regression-test status are tracked in the implementation batch report; unresolved higher-priority roadmap items remain open.
