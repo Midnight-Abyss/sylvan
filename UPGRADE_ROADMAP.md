@@ -103,3 +103,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - A failed completion rolls back the evidence insert. A stale or foreign lease cannot persist evidence. The event ID primary key prevents a second evidence record for the same event.
 - Added regression tests for successful atomic completion, wrong worker, expired lease, event/evidence mismatch, malformed digest and transaction rollback.
 - This is durable provider-reconciliation evidence only. It does not credit wallets, recognize revenue, release reserved funds or initiate payouts. The financial ledger and any revenue-recognition policy remain separate P0 work; no live financial effect is enabled.
+
+
+## Remaining release phases — 2026-12-14
+
+- **P0 — Financial ledger integration:** add a durable, append-only, tenant/account-scoped ledger and atomically couple verified Stripe settlement evidence to one idempotent credit/reversal decision. Current Stripe reconciliation records are evidence only and do not mutate balances or recognize revenue.
+- **P1 — Provider operations:** mount the webhook ASGI app behind the actual deployment ingress, add multi-operator approval, and test uncertain transfer recovery against a provider sandbox. These are not marked complete because no deployment or provider credentials are configured here.
+- **P2 — Agent containment:** enforce per-agent resource/spend budgets, outbound allowlists, process/container isolation, cancellation and rollback.
+- **P3 — Autonomous evolution:** version/evaluate changes and require promotion/rollback gates. No autonomous self-modification or live payouts are enabled.
