@@ -83,3 +83,14 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - The validator requires a separately fetched provider object, matching object ID/type, and provider-specific paid/captured state; webhook payload assertions alone are insufficient.
 - It has no network or financial side effects. The caller must use an authenticated Stripe API client and must not complete an inbox event or perform a financial mutation unless validation succeeds.
 - Automated provider fetching, event-to-object retrieval, and transactional integration with the financial ledger remain open.
+
+
+## Implementation update — 2026-12-13 (authenticated Stripe object retrieval)
+
+- Added `stripe_provider.py`, an adapter for the official Stripe Python SDK `StripeClient` interface.
+- Maps supported event types to the exact provider resource and retrieves only the object ID contained in the authenticated event.
+- Converts SDK objects to a mapping, then invokes the existing strict identity/type/settlement validator.
+- Retrieval failures and reconciliation failures are exposed as bounded error messages; underlying provider exceptions remain chained for controlled diagnostics.
+- The Stripe client and secret remain caller-managed. This adapter does not complete inbox leases, book revenue, credit balances, or trigger payouts.
+- Added mocked tests for all four supported resource types, object mismatch, unsupported events and provider API failures.
+- Still open: transactional persistence of reconciliation evidence with inbox completion and an idempotent financial ledger mutation. No financial effect is enabled by this change.
