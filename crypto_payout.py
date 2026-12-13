@@ -267,9 +267,12 @@ def pay_to_owner(amount_usd: float, method: str = "bnb", approval_token=None) ->
         return PayoutResult(False, 0.0, str(method), "", "", 0, "amount must be a finite positive number")
     try:
         normalized_amount = float(amount_usd)
-        max_payout_usd = float(os.environ.get("SOVEREIGNSWARM_MAX_PAYOUT_USD", "100"))
     except (OverflowError, TypeError, ValueError):
-        return PayoutResult(False, 0.0, str(method), "", "", 0, "invalid payout amount or configured limit")
+        return PayoutResult(False, 0.0, str(method), "", "", 0, "amount must be a finite positive number")
+    try:
+        max_payout_usd = float(os.environ.get("SOVEREIGNSWARM_MAX_PAYOUT_USD", "100"))
+    except (TypeError, ValueError):
+        return PayoutResult(False, 0.0, str(method), "", "", 0, "invalid configured payout limit")
     if (
         not math.isfinite(normalized_amount)
         or normalized_amount <= 0
