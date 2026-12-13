@@ -88,10 +88,10 @@ def claim_pending_stripe_events(
             """
             UPDATE stripe_event_inbox
             SET status = 'pending', lease_owner = NULL, lease_until = NULL,
-                next_attempt_at = ? + MIN(3600, 5 * (1 << MIN(attempt_count - 1, 9)))
+                next_attempt_at = lease_until + MIN(3600, 5 * (1 << MIN(attempt_count - 1, 9)))
             WHERE status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ?
             """,
-            (current, current),
+            (current,),
         )
         rows = connection.execute(
             """
