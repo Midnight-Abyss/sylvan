@@ -261,13 +261,21 @@ def pay_to_owner(amount_usd: float, method: str = "bnb", approval_token=None) ->
 
     Receiving address: always BNB_RECEIVING_ADDRESS from config.yaml
     """
-    if (
-        isinstance(amount_usd, bool)
-        or not isinstance(amount_usd, (int, float))
-        or not math.isfinite(amount_usd)
-        or amount_usd <= 0
-    ):
+    if isinstance(amount_usd, bool) or not isinstance(amount_usd, (int, float)):
         return PayoutResult(False, 0.0, str(method), "", "", 0, "amount must be a finite positive number")
+    try:
+        normalized_amount = float(amount_usd)
+        max_payout_usd = float(os.environ.get("SOVEREIGNSWARM_MAX_PAYOUT_USD", "100"))
+    except (OverflowError, TypeError, ValueError):
+        return PayoutResult(False, 0.0, str(method), "", "", 0, "invalid payout amount or configured limit")
+    if (
+        not math.isfinite(normalized_amount)
+        or normalized_amount <= 0
+        or not math.isfinite(max_payout_usd)
+        or max_payout_usd <= 0
+        or normalized_amount > max_payout_usd
+    ):
+        return PayoutResult(False, 0.0, str(method), "", "", 0, "amount must be finite, positive and within the configured payout limit")
 
     if method not in {"bnb", "tron", "paypal"}:
         return PayoutResult(False, amount_usd, str(method), "", "", 0, "unsupported_payout_method")
