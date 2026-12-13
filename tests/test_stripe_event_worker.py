@@ -181,3 +181,85 @@ def test_retry_backoff_is_exponential_and_capped():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StripeProviderObjectReconciliationTests(unittest.TestCase):
+    def _event(self, event_type, object_id):
+        return {
+            "id": "evt_test_123",
+            "type": event_type,
+            "data": {"object": {"id": object_id}},
+        }
+
+    def test_payment_intent_requires_matching_succeeded_object(self):
+        from stripe_reconciliation import validate_stripe_event_object
+
+        evidence = validate_stripe_event_object(
+            self._event("payment_intent.succeeded", "pi_123"),
+            {"id": "pi_123", "object": "payment_intent", "status": "succeeded"},
+        )
+        self.assertEqual(evidence["provider_object_id"], "pi_123")
+
+    def test_invoice_requires_paid_flag_and_paid_status(self):
+        from stripe_reconciliation import StripeReconciliationError, validate_stripe_event_object
+
+        event = self._event("invoice.paid", "in_123")
+        with self.assertRaises(StripeReconciliationError):
+            validate_stripe_event_object(
+                event, {"id": "in_123", "object": "invoice", "status": "open", "paid": False}
+            )
+        evidence = validate_stripe_event_object(
+            event, {"id": "in_123", "object": "invoice", "status": "paid", "paid": True}
+        )
+        self.assertEqual(evidence["verified_state"], "paid")
+
+    def test_checkout_requires_completed_and_paid_session(self):
+        from stripe_reconciliation import StripeReconciliationError, validate_stripe_event_object
+
+        event = self._event("checkout.session.completed", "cs_123")
+        with self.assertRaises(StripeReconciliationError):
+            validate_stripe_event_object(
+                event, {"id": "cs_123", "object": "checkout.session", "status": "complete", "payment_status": "unpaid"}
+            )
+        validate_stripe_event_object(
+            event, {"id": "cs_123", "object": "checkout.session", "status": "complete", "payment_status": "paid"}
+        )
+
+    def test_charge_requires_paid_captured_and_succeeded(self):
+        from stripe_reconciliation import StripeReconciliationError, validate_stripe_event_object
+
+        event = self._event("charge.succeeded", "ch_123")
+        with self.assertRaises(StripeReconciliationError):
+            validate_stripe_event_object(
+                event, {"id": "ch_123", "object": "charge", "status": "succeeded", "paid": True, "captured": False}
+            )
+        validate_stripe_event_object(
+            event, {"id": "ch_123", "object": "charge", "status": "succeeded", "paid": True, "captured": True}
+        )
+
+    def test_rejects_object_identity_type_and_event_mismatch(self):
+        from stripe_reconciliation import StripeReconciliationError, validate_stripe_event_object
+
+        with self.assertRaises(StripeReconciliationError):
+            validate_stripe_event_object(
+                self._event("payment_intent.succeeded", "pi_expected"),
+                {"id": "pi_other", "object": "payment_intent", "status": "succeeded"},
+            )
+        with self.assertRaises(StripeReconciliationError):
+            validate_stripe_event_object(
+                self._event("payment_intent.succeeded", "pi_123"),
+                {"id": "pi_123", "object": "invoice", "status": "succeeded"},
+            )
+        with self.assertRaises(StripeReconciliationError):
+            validate_stripe_event_object(
+                self._event("customer.created", "cus_1"), {"id": "cus_1"}
+            )
+
+    def test_event_envelope_alone_is_not_provider_evidence(self):
+        from stripe_reconciliation import StripeReconciliationError, validate_stripe_event_object
+
+        with self.assertRaises(StripeReconciliationError):
+            validate_stripe_event_object(
+                self._event("invoice.paid", "in_123"),
+                {"id": "in_123", "object": "invoice", "status": "paid"},
+            )
