@@ -63,3 +63,8 @@ This public repository contains tracked configuration and API-key inventory arti
 ## Engineering roadmap
 
 See [UPGRADE_ROADMAP.md](UPGRADE_ROADMAP.md) for prioritized gaps, implementation order and release gates.
+
+
+## Reconciliation worker
+
+`stripe_event_processor.process_claimed_stripe_event()` processes one claimed inbox event using an injected authenticated Stripe SDK client. It validates the provider object and atomically stores reconciliation evidence with inbox completion. Failures are retried or dead-lettered under the existing lease policy; error records contain bounded exception-class labels, not provider response details. This worker does not credit balances, recognize revenue or initiate payouts. Financial ledger integration remains disabled pending explicit account mapping and accounting policy.
