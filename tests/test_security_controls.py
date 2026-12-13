@@ -61,11 +61,12 @@ class SecurityControlsTests(unittest.TestCase):
             with patch.object(crypto_payout, "BNB_RECEIVING_ADDRESS", "0x" + "1" * 40), \
                  patch.object(crypto_payout, "_estimate_gas_usd", return_value=0.1), \
                  patch.object(crypto_payout, "_sender_privkey", return_value="test-key"), \
-                 patch.object(crypto_payout, "_usdt_transfer", return_value={"success": False, "error": "timeout"}), \
+                 patch.object(crypto_payout, "_usdt_transfer", return_value={"success": False, "error": "timeout", "outcome_unknown": True}), \
                  patch.object(crypto_payout, "_bnb_transfer") as native_transfer:
                 result = crypto_payout.pay_to_owner(10.0, "bnb", approval_token="test-approval")
                 self.assertFalse(result.success)
-                self.assertIn("reconcile provider state", result.error)
+                self.assertEqual(result.error, "timeout")
+                self.assertTrue(result.outcome_unknown)
                 native_transfer.assert_not_called()
 
 if __name__ == "__main__":
