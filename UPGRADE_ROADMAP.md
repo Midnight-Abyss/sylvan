@@ -42,4 +42,9 @@ No credentials or runtime state in source, verified settlement before revenue, a
 ### Financial action metadata validation
 - Bound action names and provider references to printable, length-limited values before persisting them. Existing one-time approval and idempotency gates remain intact.
 
+### Provider webhook authentication foundation
+- Added raw-body Stripe HMAC-SHA256 signature verification with timestamp tolerance, secret-rotation signature support, and strict malformed-header rejection.
+- Added a durable SQLite unique-event claim to prevent duplicate processing across retries and concurrent deliveries.
+- This is an authentication/replay-control primitive only. It does not credit balances, confirm settlement, or authorize payouts; provider-object reconciliation and integration into the payment lifecycle remain open.
+
 This slice is committed to `main`. CI and regression-test status are tracked in the implementation batch report; unresolved higher-priority roadmap items remain open.
