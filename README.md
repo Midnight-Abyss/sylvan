@@ -1,6 +1,6 @@
-# SovereignSwarm
+# Sylvan
 
-SovereignSwarm is an experimental agent-orchestration and wallet-accounting prototype. Its local economy ledger, payout adapters and P2P workflows are not evidence of real revenue or production-ready financial infrastructure.
+Sylvan is an experimental agent-orchestration and wallet-accounting prototype. Its local economy ledger, payout adapters and P2P workflows are not evidence of real revenue or production-ready financial infrastructure.
 
 ## Current safety model
 
