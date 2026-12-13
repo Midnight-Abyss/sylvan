@@ -49,7 +49,7 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertEqual(second[0].attempt_count, 2)
             self.assertEqual(second[0].lease_owner, "worker-b")
             self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-a", now=1001))
-            self.assertTrue(complete_stripe_event(db, "evt_worker_1", "worker-b", now=1001))
+            self.assertTrue(complete_stripe_event(db, "evt_worker_1", "worker-b", now=1011))
 
     def test_failure_requeues_then_dead_letters_after_attempt_limit(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -85,7 +85,7 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertEqual(claim_pending_stripe_events(db, "worker-b", now=1009), [])
             reclaimed = claim_pending_stripe_events(db, "worker-b", now=1010)
             self.assertEqual(len(reclaimed), 1)
-            self.assertTrue(complete_stripe_event(db, reclaimed[0].event_id, "worker-b", now=1006))
+            self.assertTrue(complete_stripe_event(db, reclaimed[0].event_id, "worker-b", now=1011))
 
 
     def test_failure_transition_rejects_expired_lease(self):
