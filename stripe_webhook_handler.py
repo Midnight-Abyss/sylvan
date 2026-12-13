@@ -6,6 +6,8 @@ No payment fulfilment or payout side effect occurs in this handler.
 """
 from __future__ import annotations
 
+import sqlite3
+
 from stripe_event_ingress import StripeEventFormatError, store_verified_stripe_event
 from stripe_webhooks import WebhookVerificationError
 
@@ -33,7 +35,7 @@ def handle_stripe_webhook(
         return 400, {"accepted": False, "error": "invalid_webhook_signature"}
     except StripeEventFormatError:
         return 400, {"accepted": False, "error": "invalid_event_payload"}
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, sqlite3.Error):
         return 503, {"accepted": False, "error": "webhook_inbox_unavailable"}
 
     return 200, {
