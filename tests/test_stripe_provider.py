@@ -63,6 +63,14 @@ class StripeProviderRetrievalTests(unittest.TestCase):
             )
         retrieve.assert_not_called()
 
+    def test_rejects_non_string_event_type_without_network_call(self):
+        retrieve = Mock()
+        client = SimpleNamespace(v1=SimpleNamespace(payment_intents=SimpleNamespace(retrieve=retrieve)))
+        event = {"id": "evt_123", "type": [], "data": {"object": {"id": "pi_1"}}}
+        with self.assertRaisesRegex(StripeProviderRetrievalError, "Unsupported event"):
+            fetch_and_validate_stripe_event_object(event, client)
+        retrieve.assert_not_called()
+
     def test_wraps_provider_api_failure_without_exposing_provider_exception(self):
         event = {
             "id": "evt_123",
