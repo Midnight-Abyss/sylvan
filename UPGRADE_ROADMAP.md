@@ -93,7 +93,7 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Retrieval failures and reconciliation failures are exposed as bounded error messages; underlying provider exceptions remain chained for controlled diagnostics.
 - The Stripe client and secret remain caller-managed. This adapter does not complete inbox leases, book revenue, credit balances, or trigger payouts.
 - Added mocked tests for all four supported resource types, object mismatch, unsupported events and provider API failures.
-- Still open: transactional persistence of reconciliation evidence with inbox completion and an idempotent financial ledger mutation. No financial effect is enabled by this change.
+- Still open: an idempotent, explicitly authorized financial-ledger integration and revenue-recognition policy. No financial effect is enabled by this change.
 
 
 ## Implementation update — 2026-12-13 (atomic Stripe reconciliation evidence)
