@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import time
 from unittest.mock import patch
 
 from stripe_webhook_asgi import stripe_webhook_asgi_app
@@ -35,7 +36,7 @@ def _request(body: bytes, signature: bytes, *, path="/webhooks/stripe", method="
 
 
 def _signed(event):
-    timestamp = 1_700_000_000
+    timestamp = int(time.time())
     body = json.dumps(event, separators=(",", ":")).encode()
     signed = str(timestamp).encode() + b"." + body
     digest = hmac.new(b"whsec_test", signed, hashlib.sha256).hexdigest()
