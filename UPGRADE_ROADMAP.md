@@ -57,3 +57,13 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Authenticated event envelopes are persisted to a SQLite inbox with a unique event ID and a `pending` status; duplicate deliveries are idempotent.
 - Inbox persistence is intentionally separate from payment fulfilment. A worker must claim/process pending records with transactional state transitions and reconcile the provider object before recording any financial effect.
 - Remaining integration: mount this function in the deployed provider HTTP endpoint, add worker lease/retry/dead-letter handling, and reconcile event outcomes against provider API state. Do not treat webhook receipt as settlement.
+
+
+## Implementation update — 2026-12-13 (webhook ingress and worker lifecycle)
+
+- Added a minimal ASGI application at `stripe_webhook_asgi.py`, exposing `POST /webhooks/stripe`. It reads the raw request body, rejects duplicate/missing signature headers, enforces a 1 MiB request-body limit, and uses environment-provided `STRIPE_WEBHOOK_SECRET` and `STRIPE_WEBHOOK_DATABASE`.
+- The ASGI adapter delegates authentication and durable insertion to the existing handler. It returns success only after the event is durably accepted; that response is not a settlement signal.
+- Added lease-based worker primitives with bounded batch/lease parameters, expired-lease reclamation, attempt counters, retry/dead-letter transitions, and owner checks. Completion/failure now also requires an unexpired lease.
+- Added ASGI contract tests for verified delivery, duplicate delivery, invalid signatures, method/path handling, plus stale-lease tests.
+- Deployment remains an operator task: configure the two environment variables and run this ASGI callable behind the deployment's HTTPS ingress. No existing production app was discovered to mount it into, and no provider reconciliation or financial fulfilment has been enabled.
+- Remaining P0: implement a worker processor that fetches authoritative Stripe objects and reconciles event state before any balance, revenue, or payout mutation. The inbox and worker primitives deliberately do not perform financial side effects.
