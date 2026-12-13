@@ -9,7 +9,7 @@ Turn the agent economy into a bounded, auditable automation system. Money moveme
 1. Keep automatic payouts disabled by default and require per-transfer approval. **Existing safeguards documented.**
 2. Review tracked runtime databases, logs and secret-related artifacts locally. Their contents were not fetched during this pass. Rotate any exposed credentials and decide on a separately reviewed history cleanup. **Operator action required.**
 3. Ensure runtime state, logs, API-key inventories and secrets remain outside the source checkout.
-4. Fail closed when payment settlement, approval or idempotency evidence is missing. **Crypto payout rejects non-finite/boolean amounts and unknown methods; it no longer switches from a failed USDT transfer to native BNB automatically, avoiding duplicate-value payouts after ambiguous provider failures.**
+4. Fail closed when payment settlement, approval or idempotency evidence is missing. **Crypto payout rejects non-finite/boolean/overflowing amounts, enforces the configurable `SOVEREIGNSWARM_MAX_PAYOUT_USD` ceiling (default $100), rejects unknown methods, and no longer switches from a failed USDT transfer to native BNB automatically, avoiding duplicate-value payouts after ambiguous provider failures.**
 
 ### P1 — Payment integrity
 1. Add signed Stripe webhook verification with timestamp and replay protection.\n2. Add provider-state reconciliation for ambiguous broadcast/timeout outcomes before any retry or alternate-asset payout.
