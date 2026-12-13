@@ -186,6 +186,14 @@ if __name__ == "__main__":
 
 
 class StripeProviderObjectReconciliationTests(unittest.TestCase):
+    def _insert(self, db: str, event_id: str = "evt_worker_1") -> None:
+        timestamp = 1_700_000_000
+        event = {"id": event_id, "type": "invoice.paid", "data": {"object": {"id": "in_1"}}}
+        body = json.dumps(event, separators=(",", ":")).encode()
+        signed = str(timestamp).encode() + b"." + body
+        signature = hmac.new(b"whsec_test", signed, hashlib.sha256).hexdigest()
+        store_verified_stripe_event(body, f"t={timestamp},v1={signature}", "whsec_test", db, now=timestamp)
+
     def _event(self, event_type, object_id):
         return {
             "id": "evt_test_123",
