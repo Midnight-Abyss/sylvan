@@ -35,6 +35,8 @@ def validate_stripe_event_object(
     event_type = event.get("type")
     if not isinstance(event_id, str) or not event_id.startswith("evt_"):
         raise StripeReconciliationError("A valid Stripe event ID is required")
+    if not isinstance(event_type, str):
+        raise StripeReconciliationError("Unsupported Stripe event type for settlement reconciliation")
     rule = _EVENT_RULES.get(event_type)
     if rule is None:
         raise StripeReconciliationError(
