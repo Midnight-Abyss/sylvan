@@ -3,7 +3,7 @@ SovereignSwarm — Crypto Payout Engine
 Supports BNB Smart Chain (BEP20), TRON (TRC20), Ethereum (ERC20).
 Owner sets their wallet address in config.yaml. Private key goes in Zo Settings.
 """
-import os, json, time, yaml, hmac, math
+import os, json, time, hmac, math
 from datetime import datetime
 from dataclasses import dataclass
 from storage_paths import data_file
@@ -16,6 +16,7 @@ CONFIG_FILE = os.path.join(_SWARM_DIR, "config.yaml")
 # ── Load owner config from config.yaml ───────────────────────────────────────
 def _load_config() -> dict:
     try:
+        import yaml
         with open(CONFIG_FILE) as f:
             return yaml.safe_load(f)
     except Exception:
@@ -67,6 +68,7 @@ BNB_RECEIVING_ADDRESS = os.environ.get(
 BNB_CFG_FILE = os.path.join(os.path.dirname(__file__), "config.yaml")
 def _load_bnb_config() -> dict:
     try:
+        import yaml
         with open(BNB_CFG_FILE) as f:
             raw = yaml.safe_load(f)
         return raw.get("crypto", {}) or {}
