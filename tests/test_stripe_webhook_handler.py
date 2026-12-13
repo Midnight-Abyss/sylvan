@@ -42,7 +42,8 @@ class StripeWebhookHandlerTests(unittest.TestCase):
 
     def test_reports_storage_failure_as_retryable(self):
         body, signature = self._request({"id": "evt_db", "type": "invoice.paid"})
-        with patch("stripe_event_ingress.sqlite3.connect", side_effect=OSError("disk unavailable")):
+        with patch("stripe_webhooks.time.time", return_value=1_700_000_000), \
+             patch("stripe_event_ingress.sqlite3.connect", side_effect=OSError("disk unavailable")):
             response = handle_stripe_webhook(body, signature, "whsec_test", "/unavailable/inbox.sqlite3")
         self.assertEqual(response[0], 503)
 
