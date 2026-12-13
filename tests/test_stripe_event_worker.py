@@ -7,9 +7,11 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 
 from stripe_event_ingress import store_verified_stripe_event
+from stripe_event_processor import process_claimed_stripe_event
 from stripe_event_worker import (
     claim_pending_stripe_events,
     complete_stripe_event,
@@ -263,3 +265,62 @@ class StripeProviderObjectReconciliationTests(unittest.TestCase):
                 self._event("invoice.paid", "in_123"),
                 {"id": "in_123", "object": "invoice", "status": "paid"},
             )
+
+
+    def test_processor_fetches_provider_state_and_completes_with_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert(db)
+            claimed = claim_pending_stripe_events(db, "worker-a", now=1000)[0]
+            resource = SimpleNamespace(
+                retrieve=lambda object_id: {
+                    "id": object_id, "object": "invoice",
+                    "status": "paid", "paid": True,
+                }
+            )
+            client = SimpleNamespace(v1=SimpleNamespace(invoices=resource))
+            self.assertEqual(
+                process_claimed_stripe_event(db, claimed, client, now=1001),
+                "processed",
+            )
+            connection = sqlite3.connect(db)
+            try:
+                row = connection.execute(
+                    "SELECT status FROM stripe_event_inbox WHERE event_id = ?",
+                    (claimed.event_id,),
+                ).fetchone()
+                evidence = connection.execute(
+                    "SELECT provider_object_sha256 FROM stripe_reconciliation_evidence WHERE event_id = ?",
+                    (claimed.event_id,),
+                ).fetchone()
+            finally:
+                connection.close()
+            self.assertEqual(row[0], "processed")
+            self.assertEqual(len(evidence[0]), 64)
+
+    def test_processor_requeues_failed_provider_reconciliation_without_secret_details(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert(db)
+            claimed = claim_pending_stripe_events(db, "worker-a", now=1000)[0]
+
+            class BrokenInvoices:
+                def retrieve(self, object_id):
+                    raise RuntimeError("private provider response detail")
+
+            client = SimpleNamespace(v1=SimpleNamespace(invoices=BrokenInvoices()))
+            self.assertEqual(
+                process_claimed_stripe_event(db, claimed, client, now=1001),
+                "pending",
+            )
+            connection = sqlite3.connect(db)
+            try:
+                row = connection.execute(
+                    "SELECT status, last_error FROM stripe_event_inbox WHERE event_id = ?",
+                    (claimed.event_id,),
+                ).fetchone()
+            finally:
+                connection.close()
+            self.assertEqual(row[0], "pending")
+            self.assertEqual(row[1], "reconciliation_failed:StripeProviderRetrievalError")
+            self.assertNotIn("private provider response detail", row[1])
