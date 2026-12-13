@@ -43,7 +43,8 @@ class StripeEventWorkerTests(unittest.TestCase):
             self._insert(db)
             first = claim_pending_stripe_events(db, "worker-a", now=1000, lease_seconds=5)
             self.assertEqual(first[0].lease_until, 1005)
-            second = claim_pending_stripe_events(db, "worker-b", now=1005, lease_seconds=10)
+            self.assertEqual(claim_pending_stripe_events(db, "worker-b", now=1009), [])
+            second = claim_pending_stripe_events(db, "worker-b", now=1010, lease_seconds=10)
             self.assertEqual(len(second), 1)
             self.assertEqual(second[0].attempt_count, 2)
             self.assertEqual(second[0].lease_owner, "worker-b")
@@ -81,7 +82,8 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertIsNone(fail_stripe_event(
                 db, claimed[0].event_id, "worker-a", "late failure", now=1005
             ))
-            reclaimed = claim_pending_stripe_events(db, "worker-b", now=1005)
+            self.assertEqual(claim_pending_stripe_events(db, "worker-b", now=1009), [])
+            reclaimed = claim_pending_stripe_events(db, "worker-b", now=1010)
             self.assertEqual(len(reclaimed), 1)
             self.assertTrue(complete_stripe_event(db, reclaimed[0].event_id, "worker-b", now=1006))
 
