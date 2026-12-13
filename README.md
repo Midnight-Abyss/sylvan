@@ -34,7 +34,7 @@ python -m unittest discover -s tests -v
 
 ## Stripe webhook reconciliation
 
-The authenticated webhook inbox is not proof of settlement. A worker can construct the official Stripe SDK client with its secret from a secret manager, then call `fetch_and_validate_stripe_event_object(event, stripe_client)` from `stripe_provider.py` before considering the event reconciled. The adapter retrieves the referenced provider object and checks its current paid/captured state. It does not mark the inbox event complete or mutate wallet balances; those require a separate transactional ledger integration.
+The authenticated webhook inbox is not proof of settlement. A worker claims an event with `claim_pending_stripe_events()`, constructs the official Stripe SDK client with its secret from a secret manager, and calls `fetch_and_validate_stripe_event_object(event, stripe_client)`. The adapter retrieves the referenced provider object, checks its current paid/captured state, and returns a SHA-256 digest of the canonical provider object. The worker then calls `persist_stripe_reconciliation_and_complete(database_path, event_id, worker_id, evidence)`. That operation validates the evidence against the stored event and atomically inserts one reconciliation record and marks the inbox event processed, provided the worker still owns an unexpired lease. A crash before commit leaves neither change; a successful commit leaves both. This is reconciliation evidence only: it does not credit a wallet, recognize revenue, or initiate a payout. A separate, explicitly authorized transactional ledger integration remains required.
 
 ## Financial controls
 
