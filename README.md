@@ -32,6 +32,10 @@ Run the local regression suite:
 python -m unittest discover -s tests -v
 ```
 
+## Stripe webhook reconciliation
+
+The authenticated webhook inbox is not proof of settlement. A worker can construct the official Stripe SDK client with its secret from a secret manager, then call `fetch_and_validate_stripe_event_object(event, stripe_client)` from `stripe_provider.py` before considering the event reconciled. The adapter retrieves the referenced provider object and checks its current paid/captured state. It does not mark the inbox event complete or mutate wallet balances; those require a separate transactional ledger integration.
+
 ## Financial controls
 
 For each live action, configure only the corresponding environment flag and approval token after reviewing the amount, destination and provider behavior. Approval tokens are single-use; rotate the token for every operation. Reuse of an idempotency key or approval token is rejected.
