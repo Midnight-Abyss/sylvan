@@ -40,6 +40,8 @@ def fetch_and_validate_stripe_event_object(
     if not isinstance(event, dict):
         raise StripeProviderRetrievalError("Stripe event must be a mapping")
     event_type = event.get("type")
+    if not isinstance(event_type, str):
+        raise StripeProviderRetrievalError("Unsupported event or missing provider object ID")
     resource_path = _EVENT_RESOURCES.get(event_type)
     data = event.get("data")
     event_object = data.get("object") if isinstance(data, dict) else None
