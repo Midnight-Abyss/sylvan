@@ -1,4 +1,7 @@
-# SovereignSwarm — README
+# Sylvan
+
+An autonomous agent ecosystem with explicit financial controls and payout safeguards.
+
 
 ## What is this?
 A living ecosystem of autonomous agents that earn money to survive. Inspired by ChatDev, DeerFlow, Strix, Claw-Code, Raptor, MiroFish, antigravity-awesome-skills, and public-apis.
