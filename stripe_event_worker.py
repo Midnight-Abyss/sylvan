@@ -125,8 +125,17 @@ def claim_pending_stripe_events(
         connection.close()
 
 
-def complete_stripe_event(database_path: str, event_id: str, worker_id: str) -> bool:
-    """Mark an event processed only for the worker holding its active lease."""
+def complete_stripe_event(
+    database_path: str,
+    event_id: str,
+    worker_id: str,
+    *,
+    now: int | None = None,
+) -> bool:
+    """Mark an event processed only while the worker's lease is active."""
+    current = int(time.time()) if now is None else now
+    if not isinstance(current, int) or isinstance(current, bool) or current < 0:
+        raise ValueError("Current time must be a non-negative integer")
     connection = _connect(database_path)
     try:
         cursor = connection.execute(
@@ -134,8 +143,9 @@ def complete_stripe_event(database_path: str, event_id: str, worker_id: str) -> 
             UPDATE stripe_event_inbox
             SET status = 'processed', lease_owner = NULL, lease_until = NULL, last_error = NULL
             WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
+              AND lease_until IS NOT NULL AND lease_until > ?
             """,
-            (event_id, worker_id),
+            (event_id, worker_id, current),
         )
         connection.commit()
         return cursor.rowcount == 1
@@ -153,10 +163,14 @@ def fail_stripe_event(
     error: str,
     *,
     max_attempts: int = 5,
+    now: int | None = None,
 ) -> str | None:
     """Release a failed lease for retry or move it to terminal failed state."""
     if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= 100:
         raise ValueError("max_attempts must be between 1 and 100")
+    current = int(time.time()) if now is None else now
+    if not isinstance(current, int) or isinstance(current, bool) or current < 0:
+        raise ValueError("Current time must be a non-negative integer")
     safe_error = str(error)[:500]
     connection = _connect(database_path)
     try:
@@ -165,8 +179,9 @@ def fail_stripe_event(
             """
             SELECT attempt_count FROM stripe_event_inbox
             WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
+              AND lease_until IS NOT NULL AND lease_until > ?
             """,
-            (event_id, worker_id),
+            (event_id, worker_id, current),
         ).fetchone()
         if row is None:
             connection.rollback()
