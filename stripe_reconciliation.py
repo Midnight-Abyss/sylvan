@@ -61,9 +61,10 @@ def validate_stripe_event_object(
             and provider_object.get("payment_status") == "paid"
         )
     else:
+        # Stripe Charge objects expose paid/captured booleans; they do not
+        # provide the same status field used by PaymentIntent and Invoice.
         settled = (
-            provider_object.get("status") == expected_status
-            and provider_object.get("paid") is True
+            provider_object.get("paid") is True
             and provider_object.get("captured") is True
         )
     if not settled:
