@@ -231,10 +231,10 @@ class StripeProviderObjectReconciliationTests(unittest.TestCase):
         event = self._event("charge.succeeded", "ch_123")
         with self.assertRaises(StripeReconciliationError):
             validate_stripe_event_object(
-                event, {"id": "ch_123", "object": "charge", "status": "succeeded", "paid": True, "captured": False}
+                event, {"id": "ch_123", "object": "charge", "paid": True, "captured": False}
             )
         validate_stripe_event_object(
-            event, {"id": "ch_123", "object": "charge", "status": "succeeded", "paid": True, "captured": True}
+            event, {"id": "ch_123", "object": "charge", "paid": True, "captured": True}
         )
 
     def test_rejects_object_identity_type_and_event_mismatch(self):
