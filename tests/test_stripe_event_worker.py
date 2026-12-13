@@ -129,5 +129,55 @@ def test_retry_backoff_is_exponential_and_capped():
         assert len(claim_pending_stripe_events(db, "worker-d", now=2048)) == 1
 
 
+    def test_repeated_worker_crashes_dead_letter_at_attempt_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert(db)
+
+            first = claim_pending_stripe_events(
+                db, "worker-a", now=1000, lease_seconds=5, max_attempts=2
+            )
+            self.assertEqual(first[0].attempt_count, 1)
+            self.assertEqual(claim_pending_stripe_events(
+                db, "worker-b", now=1005, max_attempts=2
+            ), [])
+            second = claim_pending_stripe_events(
+                db, "worker-b", now=1010, max_attempts=2
+            )
+            self.assertEqual(second[0].attempt_count, 2)
+
+            # A second crash exhausts the configured attempt budget. The
+            # abandoned event must not cycle back into the pending queue.
+            self.assertEqual(
+                claim_pending_stripe_events(
+                    db, "worker-c", now=1070, max_attempts=2
+                ),
+                [],
+            )
+            connection = sqlite3.connect(db)
+            status, owner, lease, error = connection.execute(
+                "SELECT status, lease_owner, lease_until, last_error "
+                "FROM stripe_event_inbox WHERE event_id = ?",
+                ("evt_worker_1",),
+            ).fetchone()
+            connection.close()
+            self.assertEqual(status, "failed")
+            self.assertIsNone(owner)
+            self.assertIsNone(lease)
+            self.assertEqual(error, "worker lease expired; retry limit exhausted")
+
+    def test_claim_retry_policy_bounds_are_validated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            with self.assertRaises(ValueError):
+                claim_pending_stripe_events(db, "worker-a", max_attempts=0, now=1000)
+            with self.assertRaises(ValueError):
+                claim_pending_stripe_events(db, "worker-a", retry_base_seconds=0, now=1000)
+            with self.assertRaises(ValueError):
+                claim_pending_stripe_events(
+                    db, "worker-a", retry_base_seconds=20, retry_max_seconds=10, now=1000
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
