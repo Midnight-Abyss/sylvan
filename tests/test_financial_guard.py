@@ -98,3 +98,18 @@ class FinancialGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_action_name_and_provider_reference_are_bounded(self):
+        with self.assertRaises(ValueError):
+            reserve_financial_action(
+                "x" * 129, 25, "one-time-test-token", "payout-request-0009",
+                enable_var="ENABLE_PAYOUTS", token_var="PAYOUT_APPROVAL",
+                max_var="MAX_PAYOUT", env=self.env, database_path=self.database_path,
+            )
+        reservation_id = self.reserve(key="payout-request-0010")
+        with self.assertRaises(ValueError):
+            mark_financial_action(
+                reservation_id, "succeeded", "x" * 257,
+                env=self.env, database_path=self.database_path,
+            )
