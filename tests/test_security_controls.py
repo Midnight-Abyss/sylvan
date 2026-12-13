@@ -33,7 +33,7 @@ class SecurityControlsTests(unittest.TestCase):
             "SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS": "true",
             "SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN": "test-approval",
         }):
-            for amount in (float("nan"), float("inf"), float("-inf"), True, 0, -1):
+            for amount in (float("nan"), float("inf"), float("-inf"), 10**1000, True, 0, -1, 100.01):
                 with self.subTest(amount=amount):
                     result = pay_to_owner(amount, "bnb", approval_token="test-approval")
                     self.assertFalse(result.success)
