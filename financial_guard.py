@@ -46,6 +46,8 @@ def reserve_financial_action(
         raise ValueError("Action name must be 1-128 printable characters")
     if not isinstance(idempotency_key, str) or not _IDEMPOTENCY_PATTERN.fullmatch(idempotency_key):
         raise ValueError("A unique idempotency key of 8-128 safe characters is required")
+    if isinstance(amount, bool):
+        raise ValueError("Financial amount must be a number, not a boolean")
     try:
         amount_value = float(amount)
         max_amount = float(current_env.get(max_var, "100"))
