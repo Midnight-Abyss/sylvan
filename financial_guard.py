@@ -37,8 +37,13 @@ def reserve_financial_action(
     expected = current_env.get(token_var, "")
     if not expected or not approval_token or not hmac.compare_digest(str(approval_token), expected):
         raise PermissionError(f"Explicit approval is required: {action}")
-    if not isinstance(action, str) or not action.strip():
-        raise ValueError("Action name is required")
+    if (
+        not isinstance(action, str)
+        or not action.strip()
+        or len(action) > 128
+        or any(ord(character) < 32 or ord(character) == 127 for character in action)
+    ):
+        raise ValueError("Action name must be 1-128 printable characters")
     if not isinstance(idempotency_key, str) or not _IDEMPOTENCY_PATTERN.fullmatch(idempotency_key):
         raise ValueError("A unique idempotency key of 8-128 safe characters is required")
     try:
@@ -103,6 +108,12 @@ def mark_financial_action(
     """Record the outcome without storing credentials or approval tokens."""
     if status not in {"succeeded", "failed", "unknown"}:
         raise ValueError("Invalid financial action status")
+    if provider_reference is not None and (
+        not isinstance(provider_reference, str)
+        or len(provider_reference) > 256
+        or any(ord(character) < 32 or ord(character) == 127 for character in provider_reference)
+    ):
+        raise ValueError("Provider reference must be at most 256 printable characters")
     current_env = os.environ if env is None else env
     path = database_path or _database_path(current_env)
     Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
