@@ -192,8 +192,9 @@ def fail_stripe_event(
             UPDATE stripe_event_inbox
             SET status = ?, lease_owner = NULL, lease_until = NULL, last_error = ?
             WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
+              AND lease_until IS NOT NULL AND lease_until > ?
             """,
-            (status, safe_error, event_id, worker_id),
+            (status, safe_error, event_id, worker_id, current),
         )
         connection.commit()
         return status
