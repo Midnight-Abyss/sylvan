@@ -43,7 +43,8 @@ def _connect(database_path: str) -> sqlite3.Connection:
             attempt_count INTEGER NOT NULL DEFAULT 0,
             lease_owner TEXT,
             lease_until INTEGER,
-            last_error TEXT
+            last_error TEXT,
+            next_attempt_at INTEGER
         )
         """
     )
@@ -53,6 +54,7 @@ def _connect(database_path: str) -> sqlite3.Connection:
         "lease_owner": "TEXT",
         "lease_until": "INTEGER",
         "last_error": "TEXT",
+        "next_attempt_at": "INTEGER",
     }
     for name, declaration in additions.items():
         if name not in columns:
@@ -85,20 +87,22 @@ def claim_pending_stripe_events(
         connection.execute(
             """
             UPDATE stripe_event_inbox
-            SET status = 'pending', lease_owner = NULL, lease_until = NULL
+            SET status = 'pending', lease_owner = NULL, lease_until = NULL,
+                next_attempt_at = ? + MIN(3600, 5 * (1 << MIN(attempt_count - 1, 9)))
             WHERE status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ?
             """,
-            (current,),
+            (current, current),
         )
         rows = connection.execute(
             """
             SELECT event_id, event_type, payload_json, attempt_count
             FROM stripe_event_inbox
             WHERE status = 'pending'
+              AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
             ORDER BY received_at ASC, event_id ASC
             LIMIT ?
             """,
-            (limit,),
+            (current, limit),
         ).fetchall()
         lease_until = current + lease_seconds
         claimed: list[ClaimedStripeEvent] = []
@@ -163,11 +167,17 @@ def fail_stripe_event(
     error: str,
     *,
     max_attempts: int = 5,
+    retry_base_seconds: int = 5,
+    retry_max_seconds: int = 3600,
     now: int | None = None,
 ) -> str | None:
     """Release a failed lease for retry or move it to terminal failed state."""
     if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= 100:
         raise ValueError("max_attempts must be between 1 and 100")
+    if not isinstance(retry_base_seconds, int) or isinstance(retry_base_seconds, bool) or not 1 <= retry_base_seconds <= 3600:
+        raise ValueError("retry_base_seconds must be between 1 and 3600")
+    if not isinstance(retry_max_seconds, int) or isinstance(retry_max_seconds, bool) or not retry_base_seconds <= retry_max_seconds <= 86400:
+        raise ValueError("retry_max_seconds must be between retry_base_seconds and 86400")
     current = int(time.time()) if now is None else now
     if not isinstance(current, int) or isinstance(current, bool) or current < 0:
         raise ValueError("Current time must be a non-negative integer")
@@ -187,14 +197,17 @@ def fail_stripe_event(
             connection.rollback()
             return None
         status = "failed" if row[0] >= max_attempts else "pending"
+        retry_delay = min(retry_max_seconds, retry_base_seconds * (2 ** min(row[0] - 1, 20)))
+        next_attempt_at = current + retry_delay if status == "pending" else None
         connection.execute(
             """
             UPDATE stripe_event_inbox
-            SET status = ?, lease_owner = NULL, lease_until = NULL, last_error = ?
+            SET status = ?, lease_owner = NULL, lease_until = NULL, last_error = ?,
+                next_attempt_at = ?
             WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
               AND lease_until IS NOT NULL AND lease_until > ?
             """,
-            (status, safe_error, event_id, worker_id, current),
+            (status, safe_error, next_attempt_at, event_id, worker_id, current),
         )
         connection.commit()
         return status
