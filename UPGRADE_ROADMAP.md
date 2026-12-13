@@ -67,3 +67,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Added ASGI contract tests for verified delivery, duplicate delivery, invalid signatures, method/path handling, plus stale-lease tests.
 - Deployment remains an operator task: configure the two environment variables and run this ASGI callable behind the deployment's HTTPS ingress. No existing production app was discovered to mount it into, and no provider reconciliation or financial fulfilment has been enabled.
 - Remaining P0: implement a worker processor that fetches authoritative Stripe objects and reconciles event state before any balance, revenue, or payout mutation. The inbox and worker primitives deliberately do not perform financial side effects.
+
+
+## Implementation update — 2026-12-13 (abandoned worker lease limits)
+
+- Expired Stripe worker leases now follow the same configurable maximum-attempt policy as explicit worker failures.
+- Once the attempt budget is exhausted, an abandoned event transitions to terminal `failed` state, clears its lease, and records a bounded operational reason instead of cycling indefinitely.
+- Retry delay after a lease expiry is anchored to the expiry timestamp and uses the configured capped exponential policy.
+- Added deterministic regression coverage for repeated worker crashes and retry-policy bounds. This remains inbox delivery infrastructure only; no payment state is mutated.
