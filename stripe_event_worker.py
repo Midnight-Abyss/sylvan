@@ -32,6 +32,7 @@ def _connect(database_path: str) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(str(path), timeout=10)
     connection.execute("PRAGMA busy_timeout = 10000")
+    connection.execute("PRAGMA foreign_keys = ON")
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS stripe_event_inbox (
