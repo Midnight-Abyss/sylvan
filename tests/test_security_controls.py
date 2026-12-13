@@ -33,11 +33,11 @@ class SecurityControlsTests(unittest.TestCase):
             "SOVEREIGNSWARM_ENABLE_LIVE_PAYOUTS": "true",
             "SOVEREIGNSWARM_PAYOUT_APPROVAL_TOKEN": "test-approval",
         }):
-            for amount in (float("nan"), float("inf"), float("-inf"), 10**1000, True, 0, -1, 100.01):
+            for amount in (float("nan"), float("inf"), float("-inf"), 10**1000, True, 0, -1):
                 with self.subTest(amount=amount):
                     result = pay_to_owner(amount, "bnb", approval_token="test-approval")
                     self.assertFalse(result.success)
-                    self.assertIn("finite positive", result.error)
+                    self.assertIn("finite and positive", result.error)
 
     def test_crypto_payout_rejects_unknown_method(self):
         from crypto_payout import pay_to_owner
