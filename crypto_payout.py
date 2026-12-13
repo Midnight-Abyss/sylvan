@@ -275,7 +275,7 @@ def pay_to_owner(amount_usd: float, method: str = "bnb", approval_token=None) ->
         or max_payout_usd <= 0
         or normalized_amount > max_payout_usd
     ):
-        return PayoutResult(False, 0.0, str(method), "", "", 0, "amount must be finite, positive and within the configured payout limit")
+        return PayoutResult(False, 0.0, str(method), "", "", 0, "amount must be a finite positive number within the configured payout limit")
 
     if method not in {"bnb", "tron", "paypal"}:
         return PayoutResult(False, amount_usd, str(method), "", "", 0, "unsupported_payout_method")
