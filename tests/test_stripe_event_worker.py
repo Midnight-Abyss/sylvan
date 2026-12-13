@@ -85,5 +85,24 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertTrue(complete_stripe_event(db, reclaimed[0].event_id, "worker-b", now=1006))
 
 
+    def test_failure_transition_rechecks_lease_at_update(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert(db)
+            claimed = claim_pending_stripe_events(db, "worker-a", now=1000, lease_seconds=5)
+            self.assertEqual(len(claimed), 1)
+            # The lease is still valid at selection time but expires before the update.
+            # The SQL update must independently enforce the deadline.
+            connection = sqlite3.connect(db)
+            connection.execute(
+                "UPDATE stripe_event_inbox SET lease_until = 1004 WHERE event_id = ?",
+                (claimed[0].event_id,),
+            )
+            connection.commit()
+            connection.close()
+            self.assertIsNone(fail_stripe_event(
+                db, claimed[0].event_id, "worker-a", "late failure", now=1004
+            ))
+
 if __name__ == "__main__":
     unittest.main()
