@@ -1,5 +1,5 @@
 # SovereignSwarm Configuration
-# ⚠️ BANK DETAILS: Owner will provide via secure onboarding
+# Supply all credentials and payout destinations through local secret management.
 
 stripe:
   master_account_id: "acct_OWNER_WILL_PROVIDE"
@@ -60,7 +60,4 @@ apis:
   stripe_secret_key: "${STRIPE_SECRET_KEY}"
   hackerone_api_key: "${HACKERONE_API_KEY}"
   bugcrowd_api_key: "${BUGCROWD_API_KEY}"
-  tavily_api_key: "${TAVILY_API_KEY}"# Auto-added: owner's BNB Smart Chain wallet
-crypto:
-  bnb_receiving_address: "0x748d028019Ac129F7149fDFa676aFA2470DB2dE2"
-  bnb_chain_id: 56  # BNB Smart Chain mainnet
+  tavily_api_key: "${TAVILY_API_KEY}"
