@@ -250,7 +250,6 @@ def persist_stripe_reconciliation_and_complete(
     lease cannot persist evidence. This records reconciliation only; it never
     mutates wallet balances, revenue, payouts, or any financial ledger.
     """
-    import hashlib
     import json
 
     current = int(time.time()) if now is None else now
