@@ -1,0 +1,29 @@
+[Unit]
+Description=Sylvan read-only Stripe webhook reconciliation batch
+Documentation=https://github.com/Midnight-Abyss/sylvan
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=sylvan
+Group=sylvan
+EnvironmentFile=/etc/sylvan/stripe-worker.env
+WorkingDirectory=/opt/sylvan
+ExecStart=/opt/sylvan/venv/bin/python /opt/sylvan/stripe_worker_service.py
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+MemoryDenyWriteExecute=true
+ReadWritePaths=/var/lib/sylvan/stripe
+
+[Install]
+WantedBy=multi-user.target
