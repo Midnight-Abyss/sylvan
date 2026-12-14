@@ -65,10 +65,6 @@ class StripeEventInboxTests(unittest.TestCase):
                                             now=1_700_000_000)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_rejects_symlink_database_target(self):
         if os.name != "posix":
             self.skipTest("POSIX symlink semantics required")
@@ -80,3 +76,7 @@ if __name__ == "__main__":
             body, header = self._signed({"id": "evt_symlink", "type": "invoice.paid"})
             with self.assertRaisesRegex(ValueError, "regular file"):
                 store_verified_stripe_event(body, header, "whsec_test", str(link), now=1_700_000_000)
+
+
+if __name__ == "__main__":
+    unittest.main()
