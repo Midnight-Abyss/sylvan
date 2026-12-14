@@ -16,6 +16,7 @@ from stripe_event_worker import (
     complete_stripe_event,
     fail_stripe_event,
     reconcile_claimed_stripe_event,
+    process_pending_stripe_events,
 )
 
 
@@ -160,6 +161,53 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertEqual(evidence_count, 1)
             self.assertNotIn("wallets", tables)
             self.assertNotIn("payouts", tables)
+
+    def test_batch_worker_reconciles_and_completes_only_verified_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert_checkout_event(db)
+            provider = {
+                "id": "cs_test_123", "object": "checkout.session",
+                "status": "complete", "payment_status": "paid",
+                "amount_total": 2500, "currency": "usd", "livemode": False,
+            }
+            result = process_pending_stripe_events(
+                db, "batch-worker", lambda _type, _id: provider, now=1000
+            )
+            self.assertEqual(
+                result,
+                {"claimed": 1, "processed": 1, "retry": 0, "failed": 0, "lease_lost": 0},
+            )
+            connection = sqlite3.connect(db)
+            status = connection.execute(
+                "SELECT status FROM stripe_event_inbox WHERE event_id = ?",
+                ("evt_checkout_1",),
+            ).fetchone()[0]
+            connection.close()
+            self.assertEqual(status, "processed")
+
+    def test_batch_worker_retries_provider_mismatch_without_leaking_error_details(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert_checkout_event(db)
+            provider = {
+                "id": "cs_test_123", "object": "checkout.session",
+                "status": "complete", "payment_status": "paid",
+                "amount_total": 2501, "currency": "usd", "livemode": False,
+            }
+            result = process_pending_stripe_events(
+                db, "batch-worker", lambda _type, _id: provider,
+                now=1000, retry_base_seconds=5,
+            )
+            self.assertEqual(result["retry"], 1)
+            connection = sqlite3.connect(db)
+            row = connection.execute(
+                "SELECT status, last_error, next_attempt_at FROM stripe_event_inbox WHERE event_id = ?",
+                ("evt_checkout_1",),
+            ).fetchone()
+            connection.close()
+            self.assertEqual(row, ("pending", "reconciliation_error:ValueError", 1005))
+            self.assertNotIn("2501", row[1])
 
     def test_reconciliation_rejects_provider_amount_mismatch_without_completing_event(self):
         with tempfile.TemporaryDirectory() as directory:
