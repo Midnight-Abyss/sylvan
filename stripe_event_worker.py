@@ -11,6 +11,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from collections.abc import Callable, Mapping
 
 from stripe_event_storage import connect_private_sqlite
 
@@ -25,6 +26,26 @@ class ClaimedStripeEvent:
     attempt_count: int
     lease_owner: str
     lease_until: int
+
+
+@dataclass(frozen=True)
+class StripeReconciliationEvidence:
+    event_id: str
+    object_type: str
+    object_id: str
+    provider_status: str
+    amount: int
+    currency: str
+    livemode: bool
+    evidence_sha256: str
+    reconciled_at: int
+
+
+_RECONCILABLE_EVENTS = {
+    "checkout.session.completed": ("checkout.session", "amount_total", "complete"),
+    "payment_intent.succeeded": ("payment_intent", "amount_received", "succeeded"),
+    "charge.succeeded": ("charge", "amount", "succeeded"),
+}
 
 
 def _connect(database_path: str) -> sqlite3.Connection:
@@ -228,6 +249,177 @@ def fail_stripe_event(
         )
         connection.commit()
         return status
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+def reconcile_claimed_stripe_event(
+    database_path: str,
+    claimed: ClaimedStripeEvent,
+    retrieve_object: Callable[[str, str], Mapping],
+    *,
+    now: int | None = None,
+) -> StripeReconciliationEvidence | None:
+    """Reconcile a leased event against an authoritative, read-only Stripe object lookup.
+
+    The callback must retrieve the object from Stripe over an authenticated API
+    client. This function records reconciliation evidence and completes the
+    inbox lease atomically; it never credits wallets, recognizes revenue, or
+    initiates payouts.
+    """
+    current = int(time.time()) if now is None else now
+    if not isinstance(current, int) or isinstance(current, bool) or current < 0:
+        raise ValueError("Current time must be a non-negative integer")
+    if not isinstance(claimed, ClaimedStripeEvent):
+        raise ValueError("A claimed Stripe event is required")
+    if not callable(retrieve_object):
+        raise ValueError("An authoritative Stripe object retrieval callback is required")
+
+    specification = _RECONCILABLE_EVENTS.get(claimed.event_type)
+    if specification is None:
+        raise ValueError("Stripe event type has no verified reconciliation contract")
+    expected_type, amount_field, expected_status = specification
+
+    try:
+        event = json.loads(claimed.payload_json)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("Claimed Stripe event payload is invalid") from exc
+    if not isinstance(event, dict) or event.get("id") != claimed.event_id or event.get("type") != claimed.event_type:
+        raise ValueError("Claimed event identity does not match its persisted envelope")
+
+    event_data = event.get("data")
+    event_object = event_data.get("object") if isinstance(event_data, dict) else None
+    if not isinstance(event_object, dict):
+        raise ValueError("Stripe event has no object snapshot")
+    object_id = event_object.get("id")
+    if event_object.get("object") != expected_type or not isinstance(object_id, str) or not object_id:
+        raise ValueError("Stripe event object identity is invalid")
+
+    provider_object = retrieve_object(expected_type, object_id)
+    if not isinstance(provider_object, Mapping):
+        raise ValueError("Stripe API lookup did not return an object")
+    if provider_object.get("id") != object_id or provider_object.get("object") != expected_type:
+        raise ValueError("Stripe API object identity does not match the event")
+    if not isinstance(event.get("livemode"), bool) or not isinstance(provider_object.get("livemode"), bool):
+        raise ValueError("Stripe livemode provenance is missing")
+    if provider_object["livemode"] is not event["livemode"]:
+        raise ValueError("Stripe event and retrieved object belong to different modes")
+
+    if expected_type == "checkout.session":
+        if provider_object.get("status") != expected_status or provider_object.get("payment_status") != "paid":
+            raise ValueError("Checkout session is not authoritatively complete and paid")
+        provider_status = "complete:paid"
+    elif expected_type == "charge":
+        if provider_object.get("status") != expected_status or provider_object.get("paid") is not True:
+            raise ValueError("Charge is not authoritatively succeeded and paid")
+        provider_status = "succeeded:paid"
+    else:
+        if provider_object.get("status") != expected_status:
+            raise ValueError("PaymentIntent is not authoritatively succeeded")
+        provider_status = expected_status
+
+    event_amount = event_object.get(amount_field)
+    provider_amount = provider_object.get(amount_field)
+    if (
+        not isinstance(event_amount, int) or isinstance(event_amount, bool) or event_amount < 0
+        or not isinstance(provider_amount, int) or isinstance(provider_amount, bool)
+        or provider_amount != event_amount
+    ):
+        raise ValueError("Stripe amount does not match the authoritative provider object")
+    event_currency = event_object.get("currency")
+    provider_currency = provider_object.get("currency")
+    if (
+        not isinstance(event_currency, str) or len(event_currency) != 3
+        or not isinstance(provider_currency, str)
+        or provider_currency.lower() != event_currency.lower()
+    ):
+        raise ValueError("Stripe currency does not match the authoritative provider object")
+
+    provider_payload = json.dumps(
+        dict(provider_object), sort_keys=True, separators=(",", ":"), default=str
+    ).encode("utf-8")
+    evidence_hash = __import__("hashlib").sha256(provider_payload).hexdigest()
+    evidence = StripeReconciliationEvidence(
+        event_id=claimed.event_id,
+        object_type=expected_type,
+        object_id=object_id,
+        provider_status=provider_status,
+        amount=provider_amount,
+        currency=provider_currency.lower(),
+        livemode=provider_object["livemode"],
+        evidence_sha256=evidence_hash,
+        reconciled_at=current,
+    )
+
+    connection = _connect(database_path)
+    try:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS stripe_event_reconciliation (
+                event_id TEXT PRIMARY KEY,
+                object_type TEXT NOT NULL,
+                object_id TEXT NOT NULL,
+                provider_status TEXT NOT NULL,
+                amount INTEGER NOT NULL,
+                currency TEXT NOT NULL,
+                livemode INTEGER NOT NULL CHECK (livemode IN (0, 1)),
+                evidence_sha256 TEXT NOT NULL,
+                reconciled_at INTEGER NOT NULL
+            )
+            """
+        )
+        connection.execute("BEGIN IMMEDIATE")
+        lease = connection.execute(
+            """
+            SELECT 1 FROM stripe_event_inbox
+            WHERE event_id = ? AND status = 'processing'
+              AND lease_owner = ? AND lease_until IS NOT NULL AND lease_until > ?
+            """,
+            (claimed.event_id, claimed.lease_owner, current),
+        ).fetchone()
+        if lease is None:
+            connection.rollback()
+            return None
+
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO stripe_event_reconciliation
+                (event_id, object_type, object_id, provider_status, amount,
+                 currency, livemode, evidence_sha256, reconciled_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                evidence.event_id, evidence.object_type, evidence.object_id,
+                evidence.provider_status, evidence.amount, evidence.currency,
+                int(evidence.livemode), evidence.evidence_sha256, evidence.reconciled_at,
+            ),
+        )
+        stored = connection.execute(
+            "SELECT evidence_sha256 FROM stripe_event_reconciliation WHERE event_id = ?",
+            (claimed.event_id,),
+        ).fetchone()
+        if stored is None or stored[0] != evidence.evidence_sha256:
+            connection.rollback()
+            raise ValueError("Existing reconciliation evidence conflicts with the provider response")
+
+        updated = connection.execute(
+            """
+            UPDATE stripe_event_inbox
+            SET status = 'processed', lease_owner = NULL, lease_until = NULL,
+                last_error = NULL, next_attempt_at = NULL
+            WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
+              AND lease_until IS NOT NULL AND lease_until > ?
+            """,
+            (claimed.event_id, claimed.lease_owner, current),
+        )
+        if updated.rowcount != 1:
+            connection.rollback()
+            return None
+        connection.commit()
+        return evidence
     except Exception:
         connection.rollback()
         raise
