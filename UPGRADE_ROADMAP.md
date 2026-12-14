@@ -138,3 +138,9 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - The SQLite inbox storage boundary now validates the database parent as a real, service-user-owned directory and enforces POSIX mode 0700 before opening the database.
 - Symlinked parent directories and group/world-accessible directories fail closed; a regression test confirms that a symlink target is not modified.
 - This reduces cross-user path substitution risk. Same-UID hostile processes remain inside the trust boundary, and SQLite remains a single-host local-storage choice rather than a multi-host durable queue.
+
+
+### Webhook database directory permission safety refinement
+
+- Storage no longer chmods an existing database parent. Newly created dedicated directories use mode 0700; an existing POSIX directory must already be service-user-owned and private or storage fails closed.
+- This prevents changing shared/system directory permissions (for example, an incorrectly configured /tmp database path). Operators must provision the dedicated inbox directory with mode 0700.
