@@ -182,10 +182,25 @@ def complete_stripe_event(
         raise ValueError("Current time must be a non-negative integer")
     connection = _connect(database_path)
     try:
+        connection.execute("BEGIN IMMEDIATE")
+        evidence_table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'stripe_event_reconciliation'"
+        ).fetchone()
+        if evidence_table is None:
+            connection.rollback()
+            return False
+        evidence = connection.execute(
+            "SELECT 1 FROM stripe_event_reconciliation WHERE event_id = ?",
+            (event_id,),
+        ).fetchone()
+        if evidence is None:
+            connection.rollback()
+            return False
         cursor = connection.execute(
             """
             UPDATE stripe_event_inbox
-            SET status = 'processed', lease_owner = NULL, lease_until = NULL, last_error = NULL
+            SET status = 'processed', lease_owner = NULL, lease_until = NULL,
+                last_error = NULL, next_attempt_at = NULL
             WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
               AND lease_until IS NOT NULL AND lease_until > ?
             """,
