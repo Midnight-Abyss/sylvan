@@ -14,6 +14,7 @@ from stripe_event_worker import (
     claim_pending_stripe_events,
     complete_stripe_event,
     fail_stripe_event,
+    reconcile_claimed_stripe_event,
 )
 
 
@@ -62,6 +63,110 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertEqual(second[0].attempt_count, 2)
             self.assertEqual(fail_stripe_event(db, second[0].event_id, "worker-b", "terminal", max_attempts=2, now=1007), "failed")
             self.assertEqual(claim_pending_stripe_events(db, "worker-c", now=2000), [])
+
+    def _insert_checkout_event(self, db: str, event_id: str = "evt_checkout_1") -> None:
+        timestamp = 1_700_000_000
+        event = {
+            "id": event_id,
+            "type": "checkout.session.completed",
+            "livemode": False,
+            "data": {"object": {
+                "id": "cs_test_123",
+                "object": "checkout.session",
+                "status": "complete",
+                "payment_status": "paid",
+                "amount_total": 2500,
+                "currency": "usd",
+                "livemode": False,
+            }},
+        }
+        body = json.dumps(event, separators=(",", ":")).encode()
+        signed = str(timestamp).encode() + b"." + body
+        signature = hmac.new(b"whsec_test", signed, hashlib.sha256).hexdigest()
+        store_verified_stripe_event(body, f"t={timestamp},v1={signature}", "whsec_test", db, now=timestamp)
+
+    def test_authoritative_checkout_reconciliation_records_evidence_without_financial_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert_checkout_event(db)
+            claimed = claim_pending_stripe_events(db, "worker-a", now=1000)[0]
+            provider = {
+                "id": "cs_test_123",
+                "object": "checkout.session",
+                "status": "complete",
+                "payment_status": "paid",
+                "amount_total": 2500,
+                "currency": "usd",
+                "livemode": False,
+            }
+            calls = []
+            def retrieve(object_type, object_id):
+                calls.append((object_type, object_id))
+                return provider
+
+            evidence = reconcile_claimed_stripe_event(db, claimed, retrieve, now=1001)
+            self.assertEqual(calls, [("checkout.session", "cs_test_123")])
+            self.assertEqual(evidence.provider_status, "complete:paid")
+            self.assertEqual(evidence.amount, 2500)
+            self.assertEqual(evidence.currency, "usd")
+            connection = sqlite3.connect(db)
+            status = connection.execute(
+                "SELECT status FROM stripe_event_inbox WHERE event_id = ?",
+                ("evt_checkout_1",),
+            ).fetchone()[0]
+            evidence_count = connection.execute(
+                "SELECT COUNT(*) FROM stripe_event_reconciliation"
+            ).fetchone()[0]
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            connection.close()
+            self.assertEqual(status, "processed")
+            self.assertEqual(evidence_count, 1)
+            self.assertNotIn("wallets", tables)
+            self.assertNotIn("payouts", tables)
+
+    def test_reconciliation_rejects_provider_amount_mismatch_without_completing_event(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert_checkout_event(db)
+            claimed = claim_pending_stripe_events(db, "worker-a", now=1000)[0]
+            provider = {
+                "id": "cs_test_123", "object": "checkout.session",
+                "status": "complete", "payment_status": "paid",
+                "amount_total": 2501, "currency": "usd", "livemode": False,
+            }
+            with self.assertRaises(ValueError):
+                reconcile_claimed_stripe_event(db, claimed, lambda _type, _id: provider, now=1001)
+            connection = sqlite3.connect(db)
+            status = connection.execute(
+                "SELECT status FROM stripe_event_inbox WHERE event_id = ?",
+                ("evt_checkout_1",),
+            ).fetchone()[0]
+            count = connection.execute("SELECT COUNT(*) FROM stripe_event_reconciliation").fetchone()[0]
+            connection.close()
+            self.assertEqual(status, "processing")
+            self.assertEqual(count, 0)
+
+    def test_reconciliation_rejects_expired_lease_and_unsupported_event(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert_checkout_event(db)
+            claimed = claim_pending_stripe_events(db, "worker-a", now=1000, lease_seconds=5)[0]
+            provider = {
+                "id": "cs_test_123", "object": "checkout.session",
+                "status": "complete", "payment_status": "paid",
+                "amount_total": 2500, "currency": "usd", "livemode": False,
+            }
+            self.assertIsNone(
+                reconcile_claimed_stripe_event(db, claimed, lambda _type, _id: provider, now=1005)
+            )
+            self._insert(db, event_id="evt_unsupported")
+            unsupported = claim_pending_stripe_events(db, "worker-b", now=2000)[0]
+            with self.assertRaises(ValueError):
+                reconcile_claimed_stripe_event(db, unsupported, lambda _type, _id: provider, now=2001)
 
     def test_worker_input_bounds_are_enforced(self):
         with tempfile.TemporaryDirectory() as directory:
