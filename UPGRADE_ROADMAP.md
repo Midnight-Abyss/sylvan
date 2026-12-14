@@ -75,3 +75,10 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Once the attempt budget is exhausted, an abandoned event transitions to terminal `failed` state, clears its lease, and records a bounded operational reason instead of cycling indefinitely.
 - Retry delay after a lease expiry is anchored to the expiry timestamp and uses the configured capped exponential policy.
 - Added deterministic regression coverage for repeated worker crashes and retry-policy bounds. This remains inbox delivery infrastructure only; no payment state is mutated.
+
+
+## Implementation update — 2026-12-14 (private webhook database boundary)
+
+- Added a shared SQLite opener for Stripe ingress and worker state. It creates new database files with owner-only mode (0600), creates missing parent directories with restrictive mode (0700), and rejects symlink/special-file database targets.
+- Existing database file permissions are tightened to 0600 when opened. Parent-directory ownership, ACLs, backup permissions and host filesystem encryption remain deployment responsibilities.
+- Added regression tests for file mode and symlink rejection. This protects local SQLite storage only; production multi-replica deployments should use a managed database with encrypted storage, restricted network access and tested backup/restore.
