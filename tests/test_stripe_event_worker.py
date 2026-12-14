@@ -59,6 +59,30 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-a", now=1001))
             self.assertTrue(complete_stripe_event(db, "evt_worker_1", "worker-b", now=1011))
 
+    def test_expired_lease_backoff_starts_when_worker_reclaims_event(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert(db)
+            first = claim_pending_stripe_events(db, "worker-a", now=1000, lease_seconds=5)
+            self.assertEqual(first[0].lease_until, 1005)
+
+            # The worker does not reclaim the expired lease until much later.
+            # Retry delay must start at reclaim time, not the old lease deadline.
+            self.assertEqual(claim_pending_stripe_events(db, "worker-b", now=1200), [])
+            connection = sqlite3.connect(db)
+            try:
+                next_attempt = connection.execute(
+                    "SELECT next_attempt_at FROM stripe_event_inbox WHERE event_id = ?",
+                    ("evt_worker_1",),
+                ).fetchone()[0]
+            finally:
+                connection.close()
+            self.assertEqual(next_attempt, 1205)
+            self.assertEqual(claim_pending_stripe_events(db, "worker-c", now=1204), [])
+            reclaimed = claim_pending_stripe_events(db, "worker-c", now=1205)
+            self.assertEqual(len(reclaimed), 1)
+            self.assertEqual(reclaimed[0].attempt_count, 2)
+
     def test_failure_requeues_then_dead_letters_after_attempt_limit(self):
         with tempfile.TemporaryDirectory() as directory:
             db = str(Path(directory) / "inbox.sqlite3")
