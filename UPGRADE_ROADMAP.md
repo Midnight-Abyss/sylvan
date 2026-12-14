@@ -105,3 +105,12 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - The evidence check and lease-owner/expiry transition run inside one SQLite write transaction.
 - The reconciliation processor writes evidence and completes the lease atomically; callers cannot use the generic completion helper to bypass provider verification.
 - This remains an evidence-only workflow and does not perform wallet, revenue or payout mutations.
+
+
+## Implementation update — 2026-12-14 (read-only Stripe API adapter)
+
+- Added a concrete Stripe REST retrieval adapter for Checkout Sessions, PaymentIntents and Charges.
+- The adapter uses a fixed `api.stripe.com` HTTPS origin, the platform certificate trust store, GET-only requests, redirect rejection, a bounded response size and sanitized errors.
+- It validates returned object identity and ensures the configured `sk_test_` / `sk_live_` key mode matches the provider object's `livemode` value.
+- The adapter can be passed directly as the reconciliation callback. It does not submit charges, create refunds, credit balances or initiate payouts.
+- Live deployment still requires secret-manager integration, an authenticated operational worker, retry/backoff policy and provider sandbox validation. No API key or provider request was used in this change.
