@@ -397,3 +397,14 @@ if __name__ == "__main__":
             with self.assertRaisesRegex(ValueError, "real directory"):
                 connect_private_sqlite(str(database))
             self.assertEqual(list(outside.iterdir()), [])
+
+
+    @unittest.skipIf(os.name == "nt", "POSIX directory permission semantics")
+    def test_database_storage_does_not_change_permissive_parent_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory) / "shared"
+            parent.mkdir(mode=0o755)
+            parent.chmod(0o755)
+            with self.assertRaisesRegex(ValueError, "already have private 0700"):
+                connect_private_sqlite(str(parent / "inbox.sqlite3"))
+            self.assertEqual(parent.stat().st_mode & 0o777, 0o755)
