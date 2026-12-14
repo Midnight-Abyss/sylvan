@@ -5,6 +5,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+import os
 from pathlib import Path
 
 from stripe_event_ingress import (
@@ -27,6 +28,8 @@ class StripeEventInboxTests(unittest.TestCase):
             db = str(Path(directory) / "inbox.sqlite3")
             result = store_verified_stripe_event(body, header, "whsec_test", db, now=1_700_000_000)
             self.assertTrue(result.inserted)
+            if os.name == "posix":
+                self.assertEqual(Path(db).stat().st_mode & 0o777, 0o600)
             self.assertEqual(result.status, "pending")
             with sqlite3.connect(db) as connection:
                 row = connection.execute(
@@ -64,3 +67,16 @@ class StripeEventInboxTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_rejects_symlink_database_target(self):
+        if os.name != "posix":
+            self.skipTest("POSIX symlink semantics required")
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "target.sqlite3"
+            target.write_bytes(b"")
+            link = Path(directory) / "inbox.sqlite3"
+            link.symlink_to(target)
+            body, header = self._signed({"id": "evt_symlink", "type": "invoice.paid"})
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                store_verified_stripe_event(body, header, "whsec_test", str(link), now=1_700_000_000)
