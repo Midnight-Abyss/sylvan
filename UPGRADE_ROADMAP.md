@@ -122,3 +122,12 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Provider or validation failures release the lease into the existing bounded exponential retry policy; exhausted events move to terminal failed state.
 - Inbox error records contain only an exception class, not provider response bodies, authorization headers or raw exception text.
 - Batch processing is still evidence-only. It does not credit a wallet, update an accounting ledger, recognize revenue or initiate payouts. A supervised service process, secrets integration, observability and operational replay controls remain required.
+
+
+## Implementation update — 2026-12-14 (worker process entrypoint and supervisor template)
+
+- Added a one-shot worker entrypoint that validates an absolute database path, server-side Stripe key prefix, stable worker identity and bounded batch/lease/attempt settings before processing.
+- Added tests for invalid configuration, aggregate-only output and exception-message redaction.
+- Added a hardened systemd oneshot unit and timer template. It runs as a dedicated unprivileged account, uses a root-owned environment file, applies filesystem/kernel hardening, and limits writable state to the webhook database directory.
+- This is deployable configuration scaffolding, not a deployment. Operators must provision the service account, install the project and virtual environment, create the database directory with restrictive ownership, inject the Stripe key through an approved secret mechanism, and validate the unit on the target host.
+- The worker remains read-only with respect to Stripe and only records reconciliation evidence. It does not credit wallets, recognize revenue, or initiate payouts. The SQLite opener's pathname race and single-host durability limitations remain; do not run multiple hosts against a shared SQLite file.
