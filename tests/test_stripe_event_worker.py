@@ -4,12 +4,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
 from stripe_event_ingress import store_verified_stripe_event
+from stripe_event_storage import connect_private_sqlite
 from stripe_event_worker import (
     ClaimedStripeEvent,
     claim_pending_stripe_events,
@@ -381,3 +383,17 @@ def test_retry_backoff_is_exponential_and_capped():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    @unittest.skipIf(os.name == "nt", "POSIX directory ownership and mode semantics")
+    def test_database_storage_rejects_symlinked_parent_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            outside = root / "outside"
+            outside.mkdir()
+            linked_parent = root / "linked"
+            linked_parent.symlink_to(outside, target_is_directory=True)
+            database = linked_parent / "inbox.sqlite3"
+            with self.assertRaisesRegex(ValueError, "real directory"):
+                connect_private_sqlite(str(database))
+            self.assertEqual(list(outside.iterdir()), [])
