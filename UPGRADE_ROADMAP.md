@@ -87,5 +87,5 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 ## Implementation update — 2026-12-14 (symlink regression discovery)
 
 - Moved the SQLite symlink-target regression test into the `StripeEventInboxTests` test class so standard unittest/pytest discovery executes it.
-- Validation: `security-controls` CI passed on commit `ed0b102dd7a8dd39e8bab8e8`.
+- Validation: `security-controls` CI passed on commit `ed0b102dd7a8dd39e8bab8e52b1209d9456401c0`.
 - This closes a test-discovery gap only. The storage opener still performs pathname validation before SQLite opens the path; race-resistant file-handle-based database opening and multi-process deployment validation remain open. Do not treat the existing symlink test as proof that the TOCTOU window is closed.
