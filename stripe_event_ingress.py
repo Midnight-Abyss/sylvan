@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from stripe_webhooks import WebhookVerificationError, verify_stripe_signature
+from stripe_event_storage import connect_private_sqlite
 
 _EVENT_ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,255}$")
 _EVENT_TYPE = re.compile(r"^[a-z][a-z0-9_.]{0,127}$")
@@ -69,11 +70,8 @@ def store_verified_stripe_event(
     if not isinstance(event_type, str) or not _EVENT_TYPE.fullmatch(event_type):
         raise StripeEventFormatError("Stripe event type is missing or invalid")
 
-    path = Path(database_path).expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(str(path), timeout=10)
+    connection = connect_private_sqlite(database_path)
     try:
-        connection.execute("PRAGMA busy_timeout = 10000")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS stripe_event_inbox (
