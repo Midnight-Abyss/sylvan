@@ -442,3 +442,61 @@ def reconcile_claimed_stripe_event(
         raise
     finally:
         connection.close()
+
+
+def process_pending_stripe_events(
+    database_path: str,
+    worker_id: str,
+    retrieve_object: Callable[[str, str], Mapping],
+    *,
+    limit: int = 10,
+    lease_seconds: int = 60,
+    max_attempts: int = 5,
+    retry_base_seconds: int = 5,
+    retry_max_seconds: int = 3600,
+    now: int | None = None,
+) -> dict[str, int]:
+    """Claim and reconcile a bounded batch without performing financial writes.
+
+    Exceptions are recorded by type only. Provider response bodies, request
+    headers and exception messages are deliberately excluded from inbox logs.
+    """
+    claimed_events = claim_pending_stripe_events(
+        database_path,
+        worker_id,
+        limit=limit,
+        lease_seconds=lease_seconds,
+        max_attempts=max_attempts,
+        retry_base_seconds=retry_base_seconds,
+        retry_max_seconds=retry_max_seconds,
+        now=now,
+    )
+    result = {"claimed": len(claimed_events), "processed": 0, "retry": 0, "failed": 0, "lease_lost": 0}
+    for claimed in claimed_events:
+        try:
+            evidence = reconcile_claimed_stripe_event(
+                database_path, claimed, retrieve_object, now=now
+            )
+            if evidence is None:
+                result["lease_lost"] += 1
+            else:
+                result["processed"] += 1
+        except Exception as exc:
+            safe_error = f"reconciliation_error:{type(exc).__name__}"
+            status = fail_stripe_event(
+                database_path,
+                claimed.event_id,
+                worker_id,
+                safe_error,
+                max_attempts=max_attempts,
+                retry_base_seconds=retry_base_seconds,
+                retry_max_seconds=retry_max_seconds,
+                now=now,
+            )
+            if status == "pending":
+                result["retry"] += 1
+            elif status == "failed":
+                result["failed"] += 1
+            else:
+                result["lease_lost"] += 1
+    return result
