@@ -144,3 +144,8 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 
 - Storage no longer chmods an existing database parent. Newly created dedicated directories use mode 0700; an existing POSIX directory must already be service-user-owned and private or storage fails closed.
 - This prevents changing shared/system directory permissions (for example, an incorrectly configured /tmp database path). Operators must provision the dedicated inbox directory with mode 0700.
+
+## Implementation update — 2026-12-14 (expired webhook lease backoff)
+
+- Corrected expired-lease recovery so retry backoff is anchored to the time a worker actually reclaims the expired lease, not the old lease deadline. A worker that is unavailable for an extended period can no longer cause the event to become immediately eligible for another attempt when recovery finally runs.
+- Added regression coverage for delayed reclaim and the exact next-attempt boundary. This improves retry scheduling but does not turn the local SQLite inbox into a multi-host queue.
