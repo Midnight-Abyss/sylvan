@@ -97,3 +97,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - A worker must retrieve the authoritative provider object through an injected authenticated API callback. The processor validates object identity, event/object type, live-vs-test mode, settlement status, amount and currency.
 - Reconciliation evidence is persisted with a SHA-256 digest and the inbox lease is completed atomically. Conflicting evidence, mismatched provider state, unsupported event types and expired leases fail closed.
 - This is an evidence-only boundary: it does not credit wallets, recognize revenue, submit payouts or enable live financial fulfilment. A deployment must still supply and validate the real authenticated Stripe retrieval adapter, mount the webhook endpoint, and separately review any ledger mutation workflow.
+
+
+## Reconciliation completion enforcement — 2026-12-14
+
+- The low-level worker completion helper now refuses to mark an event processed unless a durable provider-reconciliation evidence row already exists.
+- The evidence check and lease-owner/expiry transition run inside one SQLite write transaction.
+- The reconciliation processor writes evidence and completes the lease atomically; callers cannot use the generic completion helper to bypass provider verification.
+- This remains an evidence-only workflow and does not perform wallet, revenue or payout mutations.
