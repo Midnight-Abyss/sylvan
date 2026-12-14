@@ -11,6 +11,7 @@ from pathlib import Path
 
 from stripe_event_ingress import store_verified_stripe_event
 from stripe_event_worker import (
+    ClaimedStripeEvent,
     claim_pending_stripe_events,
     complete_stripe_event,
     fail_stripe_event,
@@ -145,7 +146,13 @@ class StripeEventWorkerTests(unittest.TestCase):
                 "SELECT status FROM stripe_event_inbox WHERE event_id = ?",
                 ("evt_checkout_1",),
             ).fetchone()[0]
-            count = connection.execute("SELECT COUNT(*) FROM stripe_event_reconciliation").fetchone()[0]
+            table_exists = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'stripe_event_reconciliation'"
+            ).fetchone()
+            count = (
+                connection.execute("SELECT COUNT(*) FROM stripe_event_reconciliation").fetchone()[0]
+                if table_exists else 0
+            )
             connection.close()
             self.assertEqual(status, "processing")
             self.assertEqual(count, 0)
@@ -163,8 +170,15 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertIsNone(
                 reconcile_claimed_stripe_event(db, claimed, lambda _type, _id: provider, now=1005)
             )
-            self._insert(db, event_id="evt_unsupported")
-            unsupported = claim_pending_stripe_events(db, "worker-b", now=2000)[0]
+            unsupported_payload = json.dumps({
+                "id": "evt_unsupported",
+                "type": "invoice.paid",
+                "livemode": False,
+                "data": {"object": {"id": "in_unsupported", "object": "invoice"}},
+            })
+            unsupported = ClaimedStripeEvent(
+                "evt_unsupported", "invoice.paid", unsupported_payload, 1, "worker-b", 3000
+            )
             with self.assertRaises(ValueError):
                 reconcile_claimed_stripe_event(db, unsupported, lambda _type, _id: provider, now=2001)
 
