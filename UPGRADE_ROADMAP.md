@@ -114,3 +114,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - It validates returned object identity and ensures the configured `sk_test_` / `sk_live_` key mode matches the provider object's `livemode` value.
 - The adapter can be passed directly as the reconciliation callback. It does not submit charges, create refunds, credit balances or initiate payouts.
 - Live deployment still requires secret-manager integration, an authenticated operational worker, retry/backoff policy and provider sandbox validation. No API key or provider request was used in this change.
+
+
+## Implementation update — 2026-12-14 (bounded reconciliation batch runner)
+
+- Added a bounded batch runner that claims leases, retrieves authoritative Stripe objects through the supplied read-only adapter, persists reconciliation evidence and completes events atomically.
+- Provider or validation failures release the lease into the existing bounded exponential retry policy; exhausted events move to terminal failed state.
+- Inbox error records contain only an exception class, not provider response bodies, authorization headers or raw exception text.
+- Batch processing is still evidence-only. It does not credit a wallet, update an accounting ledger, recognize revenue or initiate payouts. A supervised service process, secrets integration, observability and operational replay controls remain required.
