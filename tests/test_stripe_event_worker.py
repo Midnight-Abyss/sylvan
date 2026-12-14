@@ -35,6 +35,8 @@ class StripeEventWorkerTests(unittest.TestCase):
             claimed = claim_pending_stripe_events(db, "worker-a", now=1000, lease_seconds=30)
             self.assertEqual(len(claimed), 1)
             self.assertEqual(claimed[0].attempt_count, 1)
+            self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-a", now=1005))
+            self._mark_reconciled(db, "evt_worker_1")
             self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-b", now=1006))
             self.assertTrue(complete_stripe_event(db, "evt_worker_1", "worker-a", now=1005))
             self.assertEqual(claim_pending_stripe_events(db, "worker-b", now=1001), [])
@@ -50,6 +52,7 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertEqual(len(second), 1)
             self.assertEqual(second[0].attempt_count, 2)
             self.assertEqual(second[0].lease_owner, "worker-b")
+            self._mark_reconciled(db, "evt_worker_1")
             self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-a", now=1001))
             self.assertTrue(complete_stripe_event(db, "evt_worker_1", "worker-b", now=1011))
 
@@ -64,6 +67,35 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertEqual(second[0].attempt_count, 2)
             self.assertEqual(fail_stripe_event(db, second[0].event_id, "worker-b", "terminal", max_attempts=2, now=1007), "failed")
             self.assertEqual(claim_pending_stripe_events(db, "worker-c", now=2000), [])
+
+    def _mark_reconciled(self, db: str, event_id: str) -> None:
+        connection = sqlite3.connect(db)
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS stripe_event_reconciliation (
+                event_id TEXT PRIMARY KEY,
+                object_type TEXT NOT NULL,
+                object_id TEXT NOT NULL,
+                provider_status TEXT NOT NULL,
+                amount INTEGER NOT NULL,
+                currency TEXT NOT NULL,
+                livemode INTEGER NOT NULL,
+                evidence_sha256 TEXT NOT NULL,
+                reconciled_at INTEGER NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO stripe_event_reconciliation
+                (event_id, object_type, object_id, provider_status, amount,
+                 currency, livemode, evidence_sha256, reconciled_at)
+            VALUES (?, 'invoice', 'in_1', 'paid', 0, 'usd', 0, ?, 1000)
+            """,
+            (event_id, "a" * 64),
+        )
+        connection.commit()
+        connection.close()
 
     def _insert_checkout_event(self, db: str, event_id: str = "evt_checkout_1") -> None:
         timestamp = 1_700_000_000
@@ -197,6 +229,7 @@ class StripeEventWorkerTests(unittest.TestCase):
             self._insert(db)
             claimed = claim_pending_stripe_events(db, "worker-a", now=1000, lease_seconds=5)
             self.assertEqual(len(claimed), 1)
+            self._mark_reconciled(db, claimed[0].event_id)
             self.assertFalse(complete_stripe_event(db, claimed[0].event_id, "worker-a", now=1005))
             self.assertIsNone(fail_stripe_event(
                 db, claimed[0].event_id, "worker-a", "late failure", now=1005
