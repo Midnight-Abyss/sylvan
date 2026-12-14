@@ -89,3 +89,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Moved the SQLite symlink-target regression test into the `StripeEventInboxTests` test class so standard unittest/pytest discovery executes it.
 - Validation: `security-controls` CI passed on commit `ed0b102dd7a8dd39e8bab8e52b1209d9456401c0`.
 - This closes a test-discovery gap only. The storage opener still performs pathname validation before SQLite opens the path; race-resistant file-handle-based database opening and multi-process deployment validation remain open. Do not treat the existing symlink test as proof that the TOCTOU window is closed.
+
+
+## Implementation update — 2026-12-14 (provider-object reconciliation boundary)
+
+- Added a read-only Stripe reconciliation contract for completed Checkout Sessions, succeeded PaymentIntents and succeeded Charges.
+- A worker must retrieve the authoritative provider object through an injected authenticated API callback. The processor validates object identity, event/object type, live-vs-test mode, settlement status, amount and currency.
+- Reconciliation evidence is persisted with a SHA-256 digest and the inbox lease is completed atomically. Conflicting evidence, mismatched provider state, unsupported event types and expired leases fail closed.
+- This is an evidence-only boundary: it does not credit wallets, recognize revenue, submit payouts or enable live financial fulfilment. A deployment must still supply and validate the real authenticated Stripe retrieval adapter, mount the webhook endpoint, and separately review any ledger mutation workflow.
