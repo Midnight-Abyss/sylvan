@@ -131,3 +131,10 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Added a hardened systemd oneshot unit and timer template. It runs as a dedicated unprivileged account, uses a root-owned environment file, applies filesystem/kernel hardening, and limits writable state to the webhook database directory.
 - This is deployable configuration scaffolding, not a deployment. Operators must provision the service account, install the project and virtual environment, create the database directory with restrictive ownership, inject the Stripe key through an approved secret mechanism, and validate the unit on the target host.
 - The worker remains read-only with respect to Stripe and only records reconciliation evidence. It does not credit wallets, recognize revenue, or initiate payouts. The SQLite opener's pathname race and single-host durability limitations remain; do not run multiple hosts against a shared SQLite file.
+
+
+## Implementation update — 2026-12-14 (private webhook database directory)
+
+- The SQLite inbox storage boundary now validates the database parent as a real, service-user-owned directory and enforces POSIX mode 0700 before opening the database.
+- Symlinked parent directories and group/world-accessible directories fail closed; a regression test confirms that a symlink target is not modified.
+- This reduces cross-user path substitution risk. Same-UID hostile processes remain inside the trust boundary, and SQLite remains a single-host local-storage choice rather than a multi-host durable queue.
