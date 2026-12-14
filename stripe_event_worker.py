@@ -6,6 +6,8 @@ before recording any financial effect or marking an event complete.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import sqlite3
 import time
@@ -341,7 +343,7 @@ def reconcile_claimed_stripe_event(
     provider_payload = json.dumps(
         dict(provider_object), sort_keys=True, separators=(",", ":"), default=str
     ).encode("utf-8")
-    evidence_hash = __import__("hashlib").sha256(provider_payload).hexdigest()
+    evidence_hash = hashlib.sha256(provider_payload).hexdigest()
     evidence = StripeReconciliationEvidence(
         event_id=claimed.event_id,
         object_type=expected_type,
