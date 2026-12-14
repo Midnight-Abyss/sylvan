@@ -12,6 +12,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from stripe_event_storage import connect_private_sqlite
+
 _WORKER_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 
 
@@ -28,10 +30,7 @@ class ClaimedStripeEvent:
 def _connect(database_path: str) -> sqlite3.Connection:
     if not isinstance(database_path, str) or not database_path.strip():
         raise ValueError("A durable webhook database path is required")
-    path = Path(database_path).expanduser()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(str(path), timeout=10)
-    connection.execute("PRAGMA busy_timeout = 10000")
+    connection = connect_private_sqlite(database_path)
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS stripe_event_inbox (
