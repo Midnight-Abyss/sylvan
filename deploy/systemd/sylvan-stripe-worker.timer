@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Sylvan Stripe reconciliation batch periodically
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Unit=sylvan-stripe-worker.service
+
+[Install]
+WantedBy=timers.target
