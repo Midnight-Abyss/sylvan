@@ -82,3 +82,10 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Added a shared SQLite opener for Stripe ingress and worker state. It creates new database files with owner-only mode (0600), creates missing parent directories with restrictive mode (0700), and rejects symlink/special-file database targets.
 - Existing database file permissions are tightened to 0600 when opened. Parent-directory ownership, ACLs, backup permissions and host filesystem encryption remain deployment responsibilities.
 - Added regression tests for file mode and symlink rejection. This protects local SQLite storage only; production multi-replica deployments should use a managed database with encrypted storage, restricted network access and tested backup/restore.
+
+
+## Implementation update — 2026-12-14 (symlink regression discovery)
+
+- Moved the SQLite symlink-target regression test into the `StripeEventInboxTests` test class so standard unittest/pytest discovery executes it.
+- Validation: `security-controls` CI passed on commit `ed0b102dd7a8dd39e8bab8e8`.
+- This closes a test-discovery gap only. The storage opener still performs pathname validation before SQLite opens the path; race-resistant file-handle-based database opening and multi-process deployment validation remain open. Do not treat the existing symlink test as proof that the TOCTOU window is closed.
