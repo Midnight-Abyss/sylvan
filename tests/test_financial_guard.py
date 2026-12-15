@@ -3,8 +3,10 @@ import sqlite3
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from financial_guard import mark_financial_action, reserve_financial_action
+from storage_paths import data_dir
 
 
 class FinancialGuardTests(unittest.TestCase):
@@ -135,3 +137,14 @@ class FinancialGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    @unittest.skipIf(os.name == "nt", "POSIX directory mode assertions are not portable to Windows")
+    def test_permissive_configured_data_directory_is_rejected_without_chmod(self):
+        shared = os.path.join(self.temp_dir.name, "shared")
+        os.mkdir(shared, 0o755)
+        os.chmod(shared, 0o755)
+        with patch.dict(os.environ, {"SOVEREIGNSWARM_DATA_DIR": shared}):
+            with self.assertRaisesRegex(PermissionError, "private 0700"):
+                data_dir()
+        self.assertEqual(stat.S_IMODE(os.stat(shared).st_mode), 0o755)
