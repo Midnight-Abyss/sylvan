@@ -56,7 +56,7 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertEqual(second[0].attempt_count, 2)
             self.assertEqual(second[0].lease_owner, "worker-b")
             self._mark_reconciled(db, "evt_worker_1")
-            self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-a", attempt_count=claimed[0].attempt_count, now=1001))
+            self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-a", attempt_count=first[0].attempt_count, now=1001))
             self.assertTrue(complete_stripe_event(db, "evt_worker_1", "worker-b", attempt_count=second[0].attempt_count, now=1015))
 
     def test_expired_lease_backoff_starts_when_worker_reclaims_event(self):
