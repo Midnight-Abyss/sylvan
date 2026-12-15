@@ -75,7 +75,11 @@ class EconomyPersistenceTests(unittest.TestCase):
         self.assertTrue(all(results))
         persisted = json.loads(self.state_file.read_text(encoding="utf-8"))
         self.assertIn(persisted["master_wallet"]["balance_usd"], [float(value) for value in balances])
-        self.assertFalse(self.lock_file.exists())
+        if os.name != "nt":
+            self.assertTrue(self.lock_file.is_file())
+            self.assertEqual(stat.S_IMODE(self.lock_file.stat().st_mode), 0o600)
+        else:
+            self.assertFalse(self.lock_file.exists())
 
 
     @unittest.skipIf(os.name == "nt", "POSIX advisory lock behavior")
