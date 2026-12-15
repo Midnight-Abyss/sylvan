@@ -38,10 +38,10 @@ class StripeEventWorkerTests(unittest.TestCase):
             claimed = claim_pending_stripe_events(db, "worker-a", now=1000, lease_seconds=30)
             self.assertEqual(len(claimed), 1)
             self.assertEqual(claimed[0].attempt_count, 1)
-            self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-a", now=1005))
+            self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-a", attempt_count=claimed[0].attempt_count, now=1005))
             self._mark_reconciled(db, "evt_worker_1")
-            self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-b", now=1006))
-            self.assertTrue(complete_stripe_event(db, "evt_worker_1", "worker-a", now=1005))
+            self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-b", attempt_count=claimed[0].attempt_count, now=1006))
+            self.assertTrue(complete_stripe_event(db, "evt_worker_1", "worker-a", attempt_count=claimed[0].attempt_count, now=1005))
             self.assertEqual(claim_pending_stripe_events(db, "worker-b", now=1001), [])
 
     def test_expired_lease_is_reclaimed_and_attempt_count_increments(self):
@@ -56,8 +56,8 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertEqual(second[0].attempt_count, 2)
             self.assertEqual(second[0].lease_owner, "worker-b")
             self._mark_reconciled(db, "evt_worker_1")
-            self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-a", now=1001))
-            self.assertTrue(complete_stripe_event(db, "evt_worker_1", "worker-b", now=1015))
+            self.assertFalse(complete_stripe_event(db, "evt_worker_1", "worker-a", attempt_count=claimed[0].attempt_count, now=1001))
+            self.assertTrue(complete_stripe_event(db, "evt_worker_1", "worker-b", attempt_count=second[0].attempt_count, now=1015))
 
     def test_expired_lease_backoff_starts_when_worker_reclaims_event(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -304,14 +304,14 @@ class StripeEventWorkerTests(unittest.TestCase):
             claimed = claim_pending_stripe_events(db, "worker-a", now=1000, lease_seconds=5)
             self.assertEqual(len(claimed), 1)
             self._mark_reconciled(db, claimed[0].event_id)
-            self.assertFalse(complete_stripe_event(db, claimed[0].event_id, "worker-a", now=1005))
+            self.assertFalse(complete_stripe_event(db, claimed[0].event_id, "worker-a", attempt_count=claimed[0].attempt_count, now=1005))
             self.assertIsNone(fail_stripe_event(
                 db, claimed[0].event_id, "worker-a", "late failure", now=1005
             ))
             self.assertEqual(claim_pending_stripe_events(db, "worker-b", now=1009), [])
             reclaimed = claim_pending_stripe_events(db, "worker-b", now=1014)
             self.assertEqual(len(reclaimed), 1)
-            self.assertTrue(complete_stripe_event(db, reclaimed[0].event_id, "worker-b", now=1015))
+            self.assertTrue(complete_stripe_event(db, reclaimed[0].event_id, "worker-b", attempt_count=reclaimed[0].attempt_count, now=1015))
 
 
     def test_failure_transition_rejects_expired_lease(self):
@@ -470,6 +470,42 @@ def test_retry_backoff_is_exponential_and_capped():
             ).fetchone() else 0
             connection.close()
             self.assertEqual((status, attempts, count), ("processing", 2, 0))
+
+
+
+    def test_stale_completion_cannot_complete_reclaimed_lease_with_reused_worker_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert(db)
+            stale = claim_pending_stripe_events(
+                db, "worker-same", now=1000, lease_seconds=5
+            )[0]
+            self._mark_reconciled(db, stale.event_id)
+            current = claim_pending_stripe_events(
+                db, "worker-same", now=1005, lease_seconds=30
+            )[0]
+            self.assertEqual((stale.attempt_count, current.attempt_count), (1, 2))
+
+            self.assertFalse(complete_stripe_event(
+                db, stale.event_id, "worker-same",
+                attempt_count=stale.attempt_count, now=1006
+            ))
+            self.assertTrue(complete_stripe_event(
+                db, current.event_id, "worker-same",
+                attempt_count=current.attempt_count, now=1006
+            ))
+
+
+    def test_completion_requires_valid_lease_generation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert(db)
+            claimed = claim_pending_stripe_events(db, "worker-a", now=1000)[0]
+            with self.assertRaises(ValueError):
+                complete_stripe_event(
+                    db, claimed.event_id, "worker-a", attempt_count=0, now=1001
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
