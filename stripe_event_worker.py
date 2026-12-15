@@ -356,8 +356,8 @@ def reconcile_claimed_stripe_event(
     event_currency = event_object.get("currency")
     provider_currency = provider_object.get("currency")
     if (
-        not isinstance(event_currency, str) or len(event_currency) != 3
-        or not isinstance(provider_currency, str)
+        not isinstance(event_currency, str) or re.fullmatch(r"[A-Za-z]{3}", event_currency) is None
+        or not isinstance(provider_currency, str) or re.fullmatch(r"[A-Za-z]{3}", provider_currency) is None
         or provider_currency.lower() != event_currency.lower()
     ):
         raise ValueError("Stripe currency does not match the authoritative provider object")
