@@ -5,10 +5,10 @@ import math
 import os
 import re
 import sqlite3
-from pathlib import Path
 from datetime import datetime, timezone
 
 from storage_paths import data_file
+from stripe_event_storage import connect_private_sqlite
 
 _IDEMPOTENCY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 
@@ -60,8 +60,7 @@ def reserve_financial_action(
 
     token_hash = hashlib.sha256(f"{token_var}:{approval_token}".encode()).hexdigest()
     path = database_path or _database_path(current_env)
-    Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path, timeout=10)
+    connection = connect_private_sqlite(path)
     try:
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute(
@@ -118,8 +117,7 @@ def mark_financial_action(
         raise ValueError("Provider reference must be at most 256 printable characters")
     current_env = os.environ if env is None else env
     path = database_path or _database_path(current_env)
-    Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path, timeout=10)
+    connection = connect_private_sqlite(path)
     try:
         now = datetime.now(timezone.utc).isoformat()
         cursor = connection.execute(
