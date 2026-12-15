@@ -378,6 +378,43 @@ class StripeEventWorkerTests(unittest.TestCase):
             ))
 
 
+    def test_processing_event_with_missing_lease_metadata_is_recovered(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert(db)
+            claimed = claim_pending_stripe_events(db, "worker-a", now=1000, lease_seconds=30)
+            self.assertEqual(len(claimed), 1)
+
+            connection = sqlite3.connect(db)
+            connection.execute(
+                "UPDATE stripe_event_inbox SET lease_owner = NULL, lease_until = NULL WHERE event_id = ?",
+                (claimed[0].event_id,),
+            )
+            connection.commit()
+            connection.close()
+
+            # Missing lease metadata cannot represent a live claim. Reclaim it
+            # using the same bounded retry policy instead of leaving it stuck.
+            self.assertEqual(claim_pending_stripe_events(db, "worker-b", now=1010), [])
+            connection = sqlite3.connect(db)
+            status, owner, lease, retry_at, error = connection.execute(
+                "SELECT status, lease_owner, lease_until, next_attempt_at, last_error "
+                "FROM stripe_event_inbox WHERE event_id = ?",
+                (claimed[0].event_id,),
+            ).fetchone()
+            connection.close()
+            self.assertEqual(status, "pending")
+            self.assertIsNone(owner)
+            self.assertIsNone(lease)
+            self.assertEqual(retry_at, 1015)
+            self.assertEqual(error, "worker lease expired")
+
+            reclaimed = claim_pending_stripe_events(db, "worker-c", now=1015)
+            self.assertEqual(len(reclaimed), 1)
+            self.assertEqual(reclaimed[0].attempt_count, 2)
+
+
+
 def test_retry_backoff_is_exponential_and_capped():
     with tempfile.TemporaryDirectory() as directory:
         db = str(Path(directory) / "inbox.sqlite3")
