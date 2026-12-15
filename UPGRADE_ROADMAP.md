@@ -186,3 +186,9 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Removed the compatibility path that allowed callers to omit the generation. All callers must pass the generation from their ClaimedStripeEvent.
 - Added regressions proving a stale failure from a reused worker ID cannot release or alter a reclaimed lease, and invalid generations are rejected.
 - This closes the same-ID stale-worker state-transition gap for both completion and failure APIs; the SQLite queue remains single-host and evidence-only.
+
+## Implementation update — 2026-12-15 (Stripe currency syntax validation)
+
+- Reconciliation now requires both the signed event snapshot and authoritative provider object to carry a three-letter ASCII alphabetic currency code before comparing them case-insensitively.
+- Added regression coverage for punctuation, mixed alphanumeric, non-ASCII, empty and short currency values on both the event and provider sides. Invalid evidence leaves the event unprocessed and does not create a reconciliation record.
+- This is syntax validation only; it does not independently establish ISO 4217 membership, settlement eligibility or any financial side effect.
