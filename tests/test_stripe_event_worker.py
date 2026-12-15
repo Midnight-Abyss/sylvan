@@ -88,11 +88,11 @@ class StripeEventWorkerTests(unittest.TestCase):
             db = str(Path(directory) / "inbox.sqlite3")
             self._insert(db)
             first = claim_pending_stripe_events(db, "worker-a", now=1000)
-            self.assertEqual(fail_stripe_event(db, first[0].event_id, "worker-a", "temporary", max_attempts=2, now=1001), "pending")
+            self.assertEqual(fail_stripe_event(db, first[0].event_id, "worker-a", "temporary", attempt_count=first[0].attempt_count, max_attempts=2, now=1001), "pending")
             self.assertEqual(claim_pending_stripe_events(db, "worker-b", now=1005), [])
             second = claim_pending_stripe_events(db, "worker-b", now=1006)
             self.assertEqual(second[0].attempt_count, 2)
-            self.assertEqual(fail_stripe_event(db, second[0].event_id, "worker-b", "terminal", max_attempts=2, now=1007), "failed")
+            self.assertEqual(fail_stripe_event(db, second[0].event_id, "worker-b", "terminal", attempt_count=second[0].attempt_count, max_attempts=2, now=1007), "failed")
             self.assertEqual(claim_pending_stripe_events(db, "worker-c", now=2000), [])
 
     def _mark_reconciled(self, db: str, event_id: str) -> None:
@@ -306,7 +306,7 @@ class StripeEventWorkerTests(unittest.TestCase):
             self._mark_reconciled(db, claimed[0].event_id)
             self.assertFalse(complete_stripe_event(db, claimed[0].event_id, "worker-a", attempt_count=claimed[0].attempt_count, now=1005))
             self.assertIsNone(fail_stripe_event(
-                db, claimed[0].event_id, "worker-a", "late failure", now=1005
+                db, claimed[0].event_id, "worker-a", "late failure", attempt_count=claimed[0].attempt_count, now=1005
             ))
             self.assertEqual(claim_pending_stripe_events(db, "worker-b", now=1009), [])
             reclaimed = claim_pending_stripe_events(db, "worker-b", now=1014)
@@ -329,7 +329,7 @@ class StripeEventWorkerTests(unittest.TestCase):
             connection.commit()
             connection.close()
             self.assertIsNone(fail_stripe_event(
-                db, claimed[0].event_id, "worker-a", "late failure", now=1004
+                db, claimed[0].event_id, "worker-a", "late failure", attempt_count=claimed[0].attempt_count, now=1004
             ))
 
 
@@ -339,17 +339,17 @@ def test_retry_backoff_is_exponential_and_capped():
         _ = None
         StripeEventWorkerTests()._insert(db)
         first = claim_pending_stripe_events(db, "worker-a", now=2000)
-        assert fail_stripe_event(db, first[0].event_id, "worker-a", "temporary", now=2001) == "pending"
+        assert fail_stripe_event(db, first[0].event_id, "worker-a", "temporary", attempt_count=first[0].attempt_count, now=2001) == "pending"
         assert claim_pending_stripe_events(db, "worker-b", now=2005) == []
         second = claim_pending_stripe_events(db, "worker-b", now=2006)
         assert len(second) == 1
-        assert fail_stripe_event(db, second[0].event_id, "worker-b", "temporary", now=2007) == "pending"
+        assert fail_stripe_event(db, second[0].event_id, "worker-b", "temporary", attempt_count=second[0].attempt_count, now=2007) == "pending"
         assert claim_pending_stripe_events(db, "worker-c", now=2016) == []
         third = claim_pending_stripe_events(db, "worker-c", now=2027)
         assert len(third) == 1
         assert fail_stripe_event(
             db, third[0].event_id, "worker-c", "temporary",
-            retry_base_seconds=10, retry_max_seconds=20, now=2028
+            attempt_count=third[0].attempt_count, retry_base_seconds=10, retry_max_seconds=20, now=2028
         ) == "pending"
         assert claim_pending_stripe_events(db, "worker-d", now=2047) == []
         assert len(claim_pending_stripe_events(db, "worker-d", now=2048)) == 1
@@ -504,6 +504,40 @@ def test_retry_backoff_is_exponential_and_capped():
             with self.assertRaises(ValueError):
                 complete_stripe_event(
                     db, claimed.event_id, "worker-a", attempt_count=0, now=1001
+                )
+
+
+
+
+    def test_stale_failure_cannot_mutate_reclaimed_lease_with_reused_worker_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert(db)
+            stale = claim_pending_stripe_events(
+                db, "worker-same", now=1000, lease_seconds=5
+            )[0]
+            current = claim_pending_stripe_events(
+                db, "worker-same", now=1005, lease_seconds=30
+            )[0]
+            self.assertIsNone(fail_stripe_event(
+                db, stale.event_id, "worker-same", "stale failure",
+                attempt_count=stale.attempt_count, now=1006
+            ))
+            self.assertEqual(fail_stripe_event(
+                db, current.event_id, "worker-same", "current failure",
+                attempt_count=current.attempt_count, now=1006
+            ), "pending")
+
+
+    def test_failure_requires_valid_lease_generation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert(db)
+            claimed = claim_pending_stripe_events(db, "worker-a", now=1000)[0]
+            with self.assertRaises(ValueError):
+                fail_stripe_event(
+                    db, claimed.event_id, "worker-a", "invalid generation",
+                    attempt_count=0, now=1001
                 )
 
 
