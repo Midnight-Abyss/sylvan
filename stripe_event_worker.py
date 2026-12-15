@@ -122,14 +122,14 @@ def claim_pending_stripe_events(
                 lease_owner = NULL,
                 next_attempt_at = CASE
                     WHEN attempt_count >= ? THEN NULL
-                    ELSE ? + MIN(?, ? * (1 << MIN(attempt_count - 1, 20)))
+                    ELSE ? + MIN(?, ? * (1 << MIN(MAX(attempt_count - 1, 0), 20)))
                 END,
                 last_error = CASE
                     WHEN attempt_count >= ? THEN 'worker lease expired; retry limit exhausted'
                     ELSE 'worker lease expired'
                 END,
                 lease_until = NULL
-            WHERE status = 'processing' AND lease_until IS NOT NULL AND lease_until <= ?
+            WHERE status = 'processing' AND (lease_until IS NULL OR lease_until <= ?)
             """,
             (max_attempts, max_attempts, current, retry_max_seconds, retry_base_seconds, max_attempts, current),
         )
