@@ -16,12 +16,11 @@ def data_dir() -> Path:
     if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
         raise PermissionError("Runtime data directory must be owned by the service user")
     if os.name != "nt":
-        # This is the application-owned data directory, not an arbitrary parent.
-        # Tighten existing permissions rather than retaining group/world access.
-        os.chmod(root, 0o700)
-        metadata = root.lstat()
-        if not stat.S_ISDIR(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) & 0o077:
-            raise PermissionError("Runtime data directory must have private 0700 permissions")
+        if stat.S_IMODE(metadata.st_mode) & 0o077:
+            raise PermissionError(
+                "Runtime data directory must have private 0700 permissions; "
+                "secure the configured directory before starting the service"
+            )
     return root
 
 
