@@ -156,3 +156,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Moved two POSIX SQLite parent-directory security regression methods above the module's `unittest.main()` guard and into the test class body.
 - The methods were indented beneath the main guard, so normal pytest/unittest module imports did not discover them. They are now class members and are discoverable in CI.
 - This corrects test coverage visibility; it does not close the SQLite pathname TOCTOU window or change the single-host SQLite deployment constraint.
+
+
+## Implementation update — 2026-12-15 (worker lease fencing)
+
+- Reused the monotonically increasing claim attempt count as a fencing generation. Reconciliation now verifies the exact claimed generation both before evidence persistence and at the final state transition.
+- Worker failure transitions accept the claimed attempt count, and the batch processor supplies it. A delayed worker can no longer mutate a reclaimed lease merely because its worker ID was reused.
+- Added a regression covering lease expiry, reclaim by the same worker ID, stale reconciliation rejection and stale failure rejection.
+- This protects the single-host SQLite lease state machine from stale-worker races; it does not make SQLite a multi-host queue or authorize financial side effects.
