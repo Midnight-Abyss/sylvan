@@ -192,3 +192,9 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Reconciliation now requires both the signed event snapshot and authoritative provider object to carry a three-letter ASCII alphabetic currency code before comparing them case-insensitively.
 - Added regression coverage for punctuation, mixed alphanumeric, non-ASCII, empty and short currency values on both the event and provider sides. Invalid evidence leaves the event unprocessed and does not create a reconciliation record.
 - This is syntax validation only; it does not independently establish ISO 4217 membership, settlement eligibility or any financial side effect.
+
+## Implementation update — 2026-12-15 (malformed worker lease recovery)
+
+- Found a queue liveness edge case: a row left in `processing` with a NULL `lease_until` was excluded from expired-lease reclamation forever, leaving it permanently stuck.
+- Claim now treats a missing lease deadline as an invalid/expired lease and routes the event through the same bounded retry/dead-letter policy. The exponential shift calculation is clamped for malformed zero-attempt rows.
+- Added a regression that clears lease metadata, verifies the event is rescheduled with backoff, and confirms it can be reclaimed under a new generation. No financial side effects are introduced.
