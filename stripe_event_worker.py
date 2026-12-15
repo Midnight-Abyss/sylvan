@@ -202,10 +202,9 @@ def complete_stripe_event(
             SET status = 'processed', lease_owner = NULL, lease_until = NULL,
                 last_error = NULL, next_attempt_at = NULL
             WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
-              AND (? IS NULL OR attempt_count = ?)
               AND lease_until IS NOT NULL AND lease_until > ?
             """,
-            (event_id, worker_id, attempt_count, attempt_count, current),
+            (event_id, worker_id, current),
         )
         connection.commit()
         return cursor.rowcount == 1
