@@ -188,6 +188,51 @@ class StripeEventWorkerTests(unittest.TestCase):
             self.assertNotIn("wallets", tables)
             self.assertNotIn("payouts", tables)
 
+    def test_reconciliation_rejects_non_ascii_or_non_alphabetic_currency_codes(self):
+        invalid_codes = ["$$", "u$1", "éur", "", "US"]
+        for source in ("event", "provider"):
+            for invalid_code in invalid_codes:
+                with self.subTest(source=source, currency=invalid_code), tempfile.TemporaryDirectory() as directory:
+                    db = str(Path(directory) / "inbox.sqlite3")
+                    self._insert_checkout_event(db)
+                    if source == "event":
+                        connection = sqlite3.connect(db)
+                        row = connection.execute(
+                            "SELECT payload_json FROM stripe_event_inbox WHERE event_id = ?",
+                            ("evt_checkout_1",),
+                        ).fetchone()
+                        event = json.loads(row[0])
+                        event["data"]["object"]["currency"] = invalid_code
+                        connection.execute(
+                            "UPDATE stripe_event_inbox SET payload_json = ? WHERE event_id = ?",
+                            (json.dumps(event), "evt_checkout_1"),
+                        )
+                        connection.commit()
+                        connection.close()
+                    claimed = claim_pending_stripe_events(db, "worker-a", now=1000)[0]
+                    provider = {
+                        "id": "cs_test_123",
+                        "object": "checkout.session",
+                        "status": "complete",
+                        "payment_status": "paid",
+                        "amount_total": 2500,
+                        "currency": invalid_code if source == "provider" else "usd",
+                        "livemode": False,
+                    }
+                    with self.assertRaisesRegex(ValueError, "currency"):
+                        reconcile_claimed_stripe_event(db, claimed, lambda _type, _id: provider, now=1001)
+                    connection = sqlite3.connect(db)
+                    status = connection.execute(
+                        "SELECT status FROM stripe_event_inbox WHERE event_id = ?",
+                        ("evt_checkout_1",),
+                    ).fetchone()[0]
+                    evidence_table = connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'stripe_event_reconciliation'"
+                    ).fetchone()
+                    connection.close()
+                    self.assertEqual(status, "processing")
+                    self.assertIsNone(evidence_table)
+
     def test_batch_worker_reconciles_and_completes_only_verified_events(self):
         with tempfile.TemporaryDirectory() as directory:
             db = str(Path(directory) / "inbox.sqlite3")
