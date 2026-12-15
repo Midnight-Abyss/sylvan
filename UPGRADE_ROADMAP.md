@@ -149,3 +149,10 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 
 - Corrected expired-lease recovery so retry backoff is anchored to the time a worker actually reclaims the expired lease, not the old lease deadline. A worker that is unavailable for an extended period can no longer cause the event to become immediately eligible for another attempt when recovery finally runs.
 - Added regression coverage for delayed reclaim and the exact next-attempt boundary. This improves retry scheduling but does not turn the local SQLite inbox into a multi-host queue.
+
+
+## Implementation update — 2026-12-15 (webhook storage regression discovery)
+
+- Moved two POSIX SQLite parent-directory security regression methods above the module's `unittest.main()` guard and into the test class body.
+- The methods were indented beneath the main guard, so normal pytest/unittest module imports did not discover them. They are now class members and are discoverable in CI.
+- This corrects test coverage visibility; it does not close the SQLite pathname TOCTOU window or change the single-host SQLite deployment constraint.
