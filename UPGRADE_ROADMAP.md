@@ -178,3 +178,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 
 - The first test run caught a test-fixture variable mismatch in the expired-lease reclaim case: the original claim is named first, not claimed.
 - Corrected the assertion to use the first claim's generation. The implementation guard itself compiled and the new stale-worker completion regression passed; full CI rerun is required.
+
+
+## Implementation update — 2026-12-15 (failure-transition lease-generation fencing)
+
+- Applied the same mandatory claim-generation check to fail_stripe_event. Both the initial lease read and conditional state update now require the exact attempt_count.
+- Removed the compatibility path that allowed callers to omit the generation. All callers must pass the generation from their ClaimedStripeEvent.
+- Added regressions proving a stale failure from a reused worker ID cannot release or alter a reclaimed lease, and invalid generations are rejected.
+- This closes the same-ID stale-worker state-transition gap for both completion and failure APIs; the SQLite queue remains single-host and evidence-only.
