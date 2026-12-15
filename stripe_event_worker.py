@@ -174,9 +174,12 @@ def complete_stripe_event(
     event_id: str,
     worker_id: str,
     *,
+    attempt_count: int,
     now: int | None = None,
 ) -> bool:
-    """Mark an event processed only while the worker's lease is active."""
+    """Mark an event processed only for the exact active lease generation."""
+    if not isinstance(attempt_count, int) or isinstance(attempt_count, bool) or attempt_count < 1:
+        raise ValueError("attempt_count must be a positive integer")
     current = int(time.time()) if now is None else now
     if not isinstance(current, int) or isinstance(current, bool) or current < 0:
         raise ValueError("Current time must be a non-negative integer")
@@ -202,9 +205,9 @@ def complete_stripe_event(
             SET status = 'processed', lease_owner = NULL, lease_until = NULL,
                 last_error = NULL, next_attempt_at = NULL
             WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
-              AND lease_until IS NOT NULL AND lease_until > ?
+              AND attempt_count = ? AND lease_until IS NOT NULL AND lease_until > ?
             """,
-            (event_id, worker_id, current),
+            (event_id, worker_id, attempt_count, current),
         )
         connection.commit()
         return cursor.rowcount == 1
