@@ -20,10 +20,12 @@ class EconomyPersistenceTests(unittest.TestCase):
         self.root = Path(self.temp_dir.name)
         self.state_file = self.root / "state.json"
         self.lock_file = self.root / ".lock"
+        self.payout_lock_file = self.root / "payout.lock"
         self.legacy_file = self.root / "state.duckdb"
         self.patches = (
             patch.object(economy, "STATE_FILE", str(self.state_file)),
             patch.object(economy, "LOCK_FILE", str(self.lock_file)),
+            patch.object(economy, "PAYOUT_LOCK_FILE", str(self.payout_lock_file)),
             patch.object(economy, "LEGACY_STATE_FILE", str(self.legacy_file)),
         )
         for item in self.patches:
