@@ -172,3 +172,9 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - This closes a stale-worker edge case: if a worker ID is reused after lease expiry/reclaim, an older execution can no longer complete the newer lease merely by presenting the same worker ID and an existing reconciliation row.
 - Added regression coverage for same-worker-ID reclaim and invalid generation values. The batch reconciliation path already fences both evidence persistence and completion by the claimed generation.
 - Callers of complete_stripe_event must now pass attempt_count from the corresponding ClaimedStripeEvent. This remains an evidence-only queue; no financial side effects are introduced.
+
+
+### CI correction — completion lease-generation tests
+
+- The first test run caught a test-fixture variable mismatch in the expired-lease reclaim case: the original claim is named first, not claimed.
+- Corrected the assertion to use the first claim's generation. The implementation guard itself compiled and the new stale-worker completion regression passed; full CI rerun is required.
