@@ -7,7 +7,7 @@
 - Financial approval records use private owner-only SQLite storage; POSIX directory/file permission and symlink regression tests are present.
 - Configured runtime data directories with group/world permissions are rejected rather than silently chmodded; a regression test verifies rejection leaves existing permissions unchanged.
 - Local wallet snapshots now use a unique owner-only temporary file, file fsync, atomic replacement and parent-directory fsync on POSIX. Failed replacement preserves the previous snapshot, removes the temporary file and releases the lock.
-- Regression tests validate zero-balance initialization, private snapshot permissions, failed-rename recovery and concurrent snapshot writers. POSIX state and payout reservation locks now use persistent owner-checked no-follow lock inodes with kernel `flock`; tests cover inode reuse, symlink rejection, private permissions and invalid timeout handling. Exact-head CI run `49659236051` passed.
+- Regression tests validate zero-balance initialization, private snapshot permissions, failed-rename recovery and concurrent snapshot writers. POSIX state and payout reservation locks now use persistent owner-checked no-follow lock inodes with kernel `flock`; tests cover inode reuse, symlink rejection, private permissions and invalid timeout handling. Exact-head CI run `49660924973` passed.
 - Stripe webhook ingress verifies signed raw events and persists them to a lease-based inbox before reconciliation.
 - The worker records authoritative provider-object evidence and deliberately does not perform wallet credits or payouts.
 - Exact-head CI run `49650326903` passed all 53 Python security-control tests and module compilation.
