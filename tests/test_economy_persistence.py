@@ -61,7 +61,11 @@ class EconomyPersistenceTests(unittest.TestCase):
 
         self.assertEqual(self.state_file.read_text(encoding="utf-8"), "previous-snapshot")
         self.assertEqual(list(self.root.glob(".state-*.tmp")), [])
-        self.assertFalse(self.lock_file.exists())
+        if os.name != "nt":
+            self.assertTrue(self.lock_file.is_file())
+            self.assertEqual(stat.S_IMODE(self.lock_file.stat().st_mode), 0o600)
+        else:
+            self.assertFalse(self.lock_file.exists())
 
     def test_concurrent_snapshot_writers_leave_one_complete_json_document(self):
         balances = list(range(1, 13))
@@ -72,6 +76,24 @@ class EconomyPersistenceTests(unittest.TestCase):
         persisted = json.loads(self.state_file.read_text(encoding="utf-8"))
         self.assertIn(persisted["master_wallet"]["balance_usd"], [float(value) for value in balances])
         self.assertFalse(self.lock_file.exists())
+
+
+    @unittest.skipIf(os.name == "nt", "POSIX advisory lock behavior")
+    def test_state_lock_inode_is_persistent_and_reusable_after_release(self):
+        self.assertTrue(economy.save_state(self.state(1.0)))
+        first_inode = self.lock_file.stat().st_ino
+        self.assertTrue(economy.save_state(self.state(2.0)))
+        self.assertEqual(self.lock_file.stat().st_ino, first_inode)
+        self.assertEqual(economy.load_state()["master_wallet"].balance_usd, 2.0)
+
+    @unittest.skipIf(os.name == "nt", "POSIX no-follow lock open")
+    def test_state_lock_rejects_symlink_lock_path(self):
+        target = self.root / "attacker-controlled"
+        target.write_text("not a lock", encoding="utf-8")
+        self.lock_file.symlink_to(target)
+        with self.assertRaises(OSError):
+            economy.save_state(self.state(3.0))
+        self.assertEqual(target.read_text(encoding="utf-8"), "not a lock")
 
 
 if __name__ == "__main__":
