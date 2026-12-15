@@ -432,5 +432,44 @@ def test_retry_backoff_is_exponential_and_capped():
             self.assertEqual(parent.stat().st_mode & 0o777, 0o755)
 
 
+    def test_reclaimed_lease_fences_stale_worker_even_when_worker_id_is_reused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = str(Path(directory) / "inbox.sqlite3")
+            self._insert_checkout_event(db)
+            stale = claim_pending_stripe_events(
+                db, "worker-a", now=1000, lease_seconds=5
+            )[0]
+            reclaimed = claim_pending_stripe_events(
+                db, "worker-a", now=1005, lease_seconds=30
+            )
+            self.assertEqual(len(reclaimed), 1)
+            self.assertEqual(stale.attempt_count, 1)
+            self.assertEqual(reclaimed[0].attempt_count, 2)
+
+            provider = {
+                "id": "cs_test_123", "object": "checkout.session",
+                "status": "complete", "payment_status": "paid",
+                "amount_total": 2500, "currency": "usd", "livemode": False,
+            }
+            self.assertIsNone(reconcile_claimed_stripe_event(
+                db, stale, lambda _type, _id: provider, now=1006
+            ))
+            self.assertIsNone(fail_stripe_event(
+                db, stale.event_id, "worker-a", "stale failure",
+                attempt_count=stale.attempt_count, now=1006
+            ))
+            connection = sqlite3.connect(db)
+            status, attempts = connection.execute(
+                "SELECT status, attempt_count FROM stripe_event_inbox WHERE event_id = ?",
+                ("evt_checkout_1",),
+            ).fetchone()
+            count = connection.execute(
+                "SELECT COUNT(*) FROM stripe_event_reconciliation"
+            ).fetchone()[0] if connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stripe_event_reconciliation'"
+            ).fetchone() else 0
+            connection.close()
+            self.assertEqual((status, attempts, count), ("processing", 2, 0))
+
 if __name__ == "__main__":
     unittest.main()
