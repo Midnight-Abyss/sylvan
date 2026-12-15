@@ -202,9 +202,10 @@ def complete_stripe_event(
             SET status = 'processed', lease_owner = NULL, lease_until = NULL,
                 last_error = NULL, next_attempt_at = NULL
             WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
+              AND (? IS NULL OR attempt_count = ?)
               AND lease_until IS NOT NULL AND lease_until > ?
             """,
-            (event_id, worker_id, current),
+            (event_id, worker_id, attempt_count, attempt_count, current),
         )
         connection.commit()
         return cursor.rowcount == 1
@@ -224,6 +225,7 @@ def fail_stripe_event(
     max_attempts: int = 5,
     retry_base_seconds: int = 5,
     retry_max_seconds: int = 3600,
+    attempt_count: int | None = None,
     now: int | None = None,
 ) -> str | None:
     """Release a failed lease for retry or move it to terminal failed state."""
@@ -236,6 +238,10 @@ def fail_stripe_event(
     current = int(time.time()) if now is None else now
     if not isinstance(current, int) or isinstance(current, bool) or current < 0:
         raise ValueError("Current time must be a non-negative integer")
+    if attempt_count is not None and (
+        not isinstance(attempt_count, int) or isinstance(attempt_count, bool) or attempt_count < 1
+    ):
+        raise ValueError("attempt_count must be a positive integer when supplied")
     safe_error = str(error)[:500]
     connection = _connect(database_path)
     try:
@@ -260,9 +266,10 @@ def fail_stripe_event(
             SET status = ?, lease_owner = NULL, lease_until = NULL, last_error = ?,
                 next_attempt_at = ?
             WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
+              AND (? IS NULL OR attempt_count = ?)
               AND lease_until IS NOT NULL AND lease_until > ?
             """,
-            (status, safe_error, next_attempt_at, event_id, worker_id, current),
+            (status, safe_error, next_attempt_at, event_id, worker_id, attempt_count, attempt_count, current),
         )
         connection.commit()
         return status
@@ -393,9 +400,10 @@ def reconcile_claimed_stripe_event(
             """
             SELECT 1 FROM stripe_event_inbox
             WHERE event_id = ? AND status = 'processing'
-              AND lease_owner = ? AND lease_until IS NOT NULL AND lease_until > ?
+              AND lease_owner = ? AND attempt_count = ?
+              AND lease_until IS NOT NULL AND lease_until > ?
             """,
-            (claimed.event_id, claimed.lease_owner, current),
+            (claimed.event_id, claimed.lease_owner, claimed.attempt_count, current),
         ).fetchone()
         if lease is None:
             connection.rollback()
@@ -428,9 +436,9 @@ def reconcile_claimed_stripe_event(
             SET status = 'processed', lease_owner = NULL, lease_until = NULL,
                 last_error = NULL, next_attempt_at = NULL
             WHERE event_id = ? AND status = 'processing' AND lease_owner = ?
-              AND lease_until IS NOT NULL AND lease_until > ?
+              AND attempt_count = ? AND lease_until IS NOT NULL AND lease_until > ?
             """,
-            (claimed.event_id, claimed.lease_owner, current),
+            (claimed.event_id, claimed.lease_owner, claimed.attempt_count, current),
         )
         if updated.rowcount != 1:
             connection.rollback()
@@ -491,6 +499,7 @@ def process_pending_stripe_events(
                 max_attempts=max_attempts,
                 retry_base_seconds=retry_base_seconds,
                 retry_max_seconds=retry_max_seconds,
+                attempt_count=claimed.attempt_count,
                 now=now,
             )
             if status == "pending":
