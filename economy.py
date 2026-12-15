@@ -6,7 +6,11 @@ SovereignSwarm Economy Engine v3
 • deduct_survival_cost called every work cycle
 • agent_template.py doesn't double-log transactions
 """
-import time, uuid, json, os, math, re, threading, tempfile
+import time, uuid, json, os, math, re, threading, tempfile, stat
+try:
+    import fcntl
+except ImportError:  # Windows uses the exclusive-create fallback below.
+    fcntl = None
 from dataclasses import dataclass, field
 from typing import Optional
 from enum import Enum
@@ -89,18 +93,54 @@ class WorkerState:
 
 # ── File-level state lock ────────────────────────────────────────────────────
 _lock = threading.Lock()
+_state_lock_fd = None
+
 
 def _acquire_lock(timeout: float = 5.0) -> bool:
-    """Grab the flock-style lock file. Returns False on timeout."""
-    start = time.time()
-    while time.time() - start < timeout:
-        try:
-            with open(LOCK_FILE, "x") as f:
-                f.write(str(os.getpid()))
-            return True
-        except FileExistsError:
-            time.sleep(0.05)
-    return False
+    """Acquire a thread and process lock; POSIX lock inode remains stable."""
+    global _state_lock_fd
+    if not _lock.acquire(timeout=timeout):
+        return False
+    if fcntl is None:
+        start = time.monotonic()
+        while time.monotonic() - start < timeout:
+            try:
+                with open(LOCK_FILE, "x", encoding="ascii") as handle:
+                    handle.write(str(os.getpid()))
+                return True
+            except FileExistsError:
+                time.sleep(0.05)
+        _lock.release()
+        return False
+
+    descriptor = None
+    try:
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(LOCK_FILE, flags, 0o600)
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise RuntimeError("State lock must be a regular file")
+        if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
+            raise RuntimeError("State lock must be owned by the service user")
+        if stat.S_IMODE(metadata.st_mode) & 0o077:
+            os.fchmod(descriptor, 0o600)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _state_lock_fd = descriptor
+                return True
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    os.close(descriptor)
+                    _lock.release()
+                    return False
+                time.sleep(0.05)
+    except BaseException:
+        if descriptor is not None:
+            os.close(descriptor)
+        _lock.release()
+        raise
 
 def _acquire_payout_lock(timeout: float = 30.0) -> bool:
     """Serialize payout reservations across processes; stale locks fail closed."""
@@ -123,10 +163,23 @@ def _release_payout_lock():
 
 
 def _release_lock():
+    global _state_lock_fd
+    if fcntl is not None:
+        descriptor = _state_lock_fd
+        _state_lock_fd = None
+        if descriptor is not None:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            finally:
+                os.close(descriptor)
+        _lock.release()
+        return
     try:
         os.unlink(LOCK_FILE)
     except FileNotFoundError:
         pass
+    finally:
+        _lock.release()
 
 # ── Persistence ──────────────────────────────────────────────────────────────
 def _wallet_to_dict(w: Wallet) -> dict:
