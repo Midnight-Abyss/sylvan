@@ -94,6 +94,8 @@ class WorkerState:
 # ── File-level state lock ────────────────────────────────────────────────────
 _lock = threading.Lock()
 _state_lock_fd = None
+_payout_lock_fd = None
+_payout_lock_guard = threading.Lock()
 
 
 def _acquire_lock(timeout: float = 5.0) -> bool:
@@ -143,23 +145,72 @@ def _acquire_lock(timeout: float = 5.0) -> bool:
         raise
 
 def _acquire_payout_lock(timeout: float = 30.0) -> bool:
-    """Serialize payout reservations across processes; stale locks fail closed."""
-    start = time.time()
-    while time.time() - start < timeout:
-        try:
-            with open(PAYOUT_LOCK_FILE, "x", encoding="utf-8") as handle:
-                handle.write(str(os.getpid()))
-            return True
-        except FileExistsError:
-            time.sleep(0.05)
-    return False
+    """Acquire a crash-releasing POSIX payout reservation lock."""
+    global _payout_lock_fd
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout < 0:
+        raise ValueError("timeout must be a non-negative number")
+    if not _payout_lock_guard.acquire(timeout=timeout):
+        return False
+    if fcntl is None:
+        start = time.monotonic()
+        while time.monotonic() - start < timeout:
+            try:
+                with open(PAYOUT_LOCK_FILE, "x", encoding="ascii") as handle:
+                    handle.write(str(os.getpid()))
+                return True
+            except FileExistsError:
+                time.sleep(0.05)
+        _payout_lock_guard.release()
+        return False
+
+    descriptor = None
+    try:
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(PAYOUT_LOCK_FILE, flags, 0o600)
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise RuntimeError("Payout lock must be a regular file")
+        if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
+            raise RuntimeError("Payout lock must be owned by the service user")
+        if stat.S_IMODE(metadata.st_mode) & 0o077:
+            os.fchmod(descriptor, 0o600)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _payout_lock_fd = descriptor
+                return True
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    os.close(descriptor)
+                    _payout_lock_guard.release()
+                    return False
+                time.sleep(0.05)
+    except BaseException:
+        if descriptor is not None:
+            os.close(descriptor)
+        _payout_lock_guard.release()
+        raise
 
 
 def _release_payout_lock():
+    global _payout_lock_fd
+    if fcntl is not None:
+        descriptor = _payout_lock_fd
+        _payout_lock_fd = None
+        if descriptor is not None:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            finally:
+                os.close(descriptor)
+        _payout_lock_guard.release()
+        return
     try:
         os.unlink(PAYOUT_LOCK_FILE)
     except FileNotFoundError:
         pass
+    finally:
+        _payout_lock_guard.release()
 
 
 def _release_lock():
