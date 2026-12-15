@@ -6,17 +6,19 @@
 ## What is established
 - Financial approval records use private owner-only SQLite storage; POSIX directory/file permission and symlink regression tests are present.
 - Configured runtime data directories with group/world permissions are rejected rather than silently chmodded; a regression test verifies rejection leaves existing permissions unchanged.
+- Local wallet snapshots now use a unique owner-only temporary file, file fsync, atomic replacement and parent-directory fsync on POSIX. Failed replacement preserves the previous snapshot, removes the temporary file and releases the lock.
+- Regression tests validate zero-balance initialization, private snapshot permissions, failed-rename recovery and concurrent snapshot writers.
 - Stripe webhook ingress verifies signed raw events and persists them to a lease-based inbox before reconciliation.
 - The worker records authoritative provider-object evidence and deliberately does not perform wallet credits or payouts.
-- Financial approval records now use private owner-only SQLite storage; POSIX directory/file permission and symlink regression tests were added.
-- Assessed source revision: `39a2c9bf3cbfa6c5f2bac589b86113f9fefaf177`.
+- Exact-head CI run `49650326903` passed all 53 Python security-control tests and module compilation.
+- Assessed source revision: `d46891efd367eaa34f6320628d358271018729ae`.
 
 ## Remaining Tier 4 gates
-1. Validate all payment and payout flows in provider sandbox environments, including duplicate delivery, out-of-order events, partial failure and ambiguous provider outcomes.
+1. Validate all payment and payout flows in provider sandbox environments, including duplicate delivery, out-of-order events, partial failure and ambiguous provider outcomes. Provider-backed financial operations remain disabled/gated.
 2. Keep live money movement disabled unless one-time approvals, idempotency, durable reservations, reconciliation and operator monitoring are independently verified.
 3. Review the encrypted secrets artifact in the repository: verify the decryption key is never stored in the repository or build artifacts, and rotate credentials if exposure is suspected. Its contents were not inspected as part of this assessment.
 4. Add formal ledger invariants, accounting reconciliation, dispute/refund/chargeback handling and disaster-recovery tests.
 5. Add key rotation, dependency/SBOM controls, deployment hardening, audit retention and an incident-response runbook.
 
 ## Release boundary
-Webhook acceptance means durable receipt, not settlement or fulfillment. A recorded provider event must not trigger a financial effect without authoritative provider reconciliation and an idempotent ledger transition.
+Webhook acceptance means durable receipt, not settlement or fulfillment. A recorded provider event must not trigger a financial effect without authoritative provider reconciliation and an idempotent ledger transition. Local snapshot durability does not qualify payment or payout execution.
