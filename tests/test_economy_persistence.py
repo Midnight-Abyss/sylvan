@@ -102,3 +102,32 @@ class EconomyPersistenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    @unittest.skipIf(os.name == "nt", "POSIX advisory payout lock behavior")
+    def test_payout_lock_inode_survives_release_and_reacquisition(self):
+        self.assertTrue(economy._acquire_payout_lock(timeout=1))
+        first_inode = Path(economy.PAYOUT_LOCK_FILE).stat().st_ino
+        self.assertEqual(
+            stat.S_IMODE(Path(economy.PAYOUT_LOCK_FILE).stat().st_mode), 0o600
+        )
+        economy._release_payout_lock()
+        self.assertTrue(economy._acquire_payout_lock(timeout=1))
+        try:
+            self.assertEqual(Path(economy.PAYOUT_LOCK_FILE).stat().st_ino, first_inode)
+        finally:
+            economy._release_payout_lock()
+
+    @unittest.skipIf(os.name == "nt", "POSIX no-follow payout lock open")
+    def test_payout_lock_rejects_symlink_without_touching_target(self):
+        target = self.root / "payout-lock-target"
+        target.write_text("untouched", encoding="utf-8")
+        payout_lock = Path(economy.PAYOUT_LOCK_FILE)
+        payout_lock.symlink_to(target)
+        with self.assertRaises(OSError):
+            economy._acquire_payout_lock(timeout=1)
+        self.assertEqual(target.read_text(encoding="utf-8"), "untouched")
+
+    def test_payout_lock_rejects_invalid_timeout(self):
+        with self.assertRaises(ValueError):
+            economy._acquire_payout_lock(timeout=-1)
