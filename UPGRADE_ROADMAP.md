@@ -164,3 +164,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Worker failure transitions accept the claimed attempt count, and the batch processor supplies it. A delayed worker can no longer mutate a reclaimed lease merely because its worker ID was reused.
 - Added a regression covering lease expiry, reclaim by the same worker ID, stale reconciliation rejection and stale failure rejection.
 - This protects the single-host SQLite lease state machine from stale-worker races; it does not make SQLite a multi-host queue or authorize financial side effects.
+
+
+## Implementation update — 2026-12-15 (completion lease-generation fencing)
+
+- The standalone event completion transition now requires the attempt-count generation returned by the claim operation and includes it in the conditional database update.
+- This closes a stale-worker edge case: if a worker ID is reused after lease expiry/reclaim, an older execution can no longer complete the newer lease merely by presenting the same worker ID and an existing reconciliation row.
+- Added regression coverage for same-worker-ID reclaim and invalid generation values. The batch reconciliation path already fences both evidence persistence and completion by the claimed generation.
+- Callers of complete_stripe_event must now pass attempt_count from the corresponding ClaimedStripeEvent. This remains an evidence-only queue; no financial side effects are introduced.
