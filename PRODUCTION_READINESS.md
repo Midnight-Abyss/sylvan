@@ -7,7 +7,7 @@
 - Stripe webhook ingress verifies signed raw events and persists them to a lease-based inbox before reconciliation.
 - The worker records authoritative provider-object evidence and deliberately does not perform wallet credits or payouts.
 - Financial approval records now use private owner-only SQLite storage; POSIX directory/file permission and symlink regression tests were added.
-- Current branch head: `73dbc805d5993498be77ef4f1954fb1280cd915e`.
+- Current branch head: `819909dad60d5bfb9f94f60113f165e76b851f85`.
 
 ## Remaining Tier 4 gates
 1. Validate all payment and payout flows in provider sandbox environments, including duplicate delivery, out-of-order events, partial failure and ambiguous provider outcomes.
