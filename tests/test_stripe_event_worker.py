@@ -405,8 +405,6 @@ def test_retry_backoff_is_exponential_and_capped():
                 )
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     @unittest.skipIf(os.name == "nt", "POSIX directory ownership and mode semantics")
@@ -432,3 +430,7 @@ if __name__ == "__main__":
             with self.assertRaisesRegex(ValueError, "already have private 0700"):
                 connect_private_sqlite(str(parent / "inbox.sqlite3"))
             self.assertEqual(parent.stat().st_mode & 0o777, 0o755)
+
+
+if __name__ == "__main__":
+    unittest.main()
