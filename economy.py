@@ -6,7 +6,7 @@ SovereignSwarm Economy Engine v3
 • deduct_survival_cost called every work cycle
 • agent_template.py doesn't double-log transactions
 """
-import time, uuid, json, os, math, re, threading
+import time, uuid, json, os, math, re, threading, tempfile
 from dataclasses import dataclass, field
 from typing import Optional
 from enum import Enum
@@ -136,28 +136,48 @@ def _dict_to_wallet(d: dict) -> Wallet:
     return Wallet(balance_usd=d["balance_usd"], total_earned=d["total_earned"], last_updated=d.get("last_updated", ""))
 
 def save_state(state: dict) -> bool:
+    """Persist a complete snapshot with private temp-file and rename durability."""
     if not _acquire_lock():
         raise TimeoutError("State write lock unavailable; refusing to drop a financial state update")
+    directory = os.path.dirname(STATE_FILE) or "."
+    temporary_path = None
     try:
         agents_out = {}
-        for aid, a in state["agents"].items():
-            a_dict = a.__dict__.copy()
-            a_dict["wallet"] = _wallet_to_dict(a.wallet)
-            agents_out[aid] = a_dict
-        d = {
+        for aid, agent in state["agents"].items():
+            agent_dict = agent.__dict__.copy()
+            agent_dict["wallet"] = _wallet_to_dict(agent.wallet)
+            agents_out[aid] = agent_dict
+        payload = {
             "master_wallet": _wallet_to_dict(state["master_wallet"]),
-            "agents":        agents_out,
-            "transactions":  state.get("transactions", []),
+            "agents": agents_out,
+            "transactions": state.get("transactions", []),
             "pending_payouts": state.get("pending_payouts", []),
         }
-        tmp = STATE_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f, indent=2, default=str)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, STATE_FILE)
+
+        descriptor, temporary_path = tempfile.mkstemp(
+            prefix=".state-", suffix=".tmp", dir=directory
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, default=str)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        os.replace(temporary_path, STATE_FILE)
+        temporary_path = None
+
+        if os.name != "nt":
+            directory_fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
         return True
     finally:
+        if temporary_path is not None:
+            try:
+                os.unlink(temporary_path)
+            except FileNotFoundError:
+                pass
         _release_lock()
 
 def load_state() -> dict:
