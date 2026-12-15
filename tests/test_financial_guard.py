@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import stat
 import tempfile
 import unittest
 
@@ -95,11 +96,6 @@ class FinancialGuardTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.reserve(key=f"payout-request-{str(amount).replace('.', '-')}", amount=amount)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_action_name_and_provider_reference_are_bounded(self):
         with self.assertRaises(ValueError):
             reserve_financial_action(
@@ -113,3 +109,29 @@ if __name__ == "__main__":
                 reservation_id, "succeeded", "x" * 257,
                 env=self.env, database_path=self.database_path,
             )
+
+    @unittest.skipIf(os.name == "nt", "POSIX file mode assertions are not portable to Windows")
+    def test_financial_database_and_directory_are_private(self):
+        self.reserve()
+        directory_mode = stat.S_IMODE(os.stat(self.temp_dir.name).st_mode)
+        database_mode = stat.S_IMODE(os.stat(self.database_path).st_mode)
+        self.assertEqual(directory_mode & 0o077, 0)
+        self.assertEqual(database_mode, 0o600)
+
+    @unittest.skipIf(not hasattr(os, "symlink"), "Symlinks are unavailable")
+    def test_financial_database_symlink_is_rejected(self):
+        target = os.path.join(self.temp_dir.name, "target.sqlite3")
+        link = os.path.join(self.temp_dir.name, "linked.sqlite3")
+        with open(target, "wb") as handle:
+            handle.write(b"not a database")
+        os.symlink(target, link)
+        with self.assertRaises(ValueError):
+            reserve_financial_action(
+                "stripe_payout", 25, "one-time-test-token", "payout-request-0011",
+                enable_var="ENABLE_PAYOUTS", token_var="PAYOUT_APPROVAL",
+                max_var="MAX_PAYOUT", env=self.env, database_path=link,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
