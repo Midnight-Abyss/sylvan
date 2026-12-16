@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -129,6 +131,30 @@ if __name__ == "__main__":
         with self.assertRaises(OSError):
             economy._acquire_payout_lock(timeout=1)
         self.assertEqual(target.read_text(encoding="utf-8"), "untouched")
+
+
+
+    @unittest.skipIf(os.name == "nt", "POSIX flock process exclusion")
+    def test_payout_lock_excludes_a_second_process(self):
+        self.assertTrue(economy._acquire_payout_lock(timeout=1))
+        script = (
+            "import economy, sys; "
+            "economy.PAYOUT_LOCK_FILE = sys.argv[1]; "
+            "print(economy._acquire_payout_lock(timeout=0.15))"
+        )
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", script, str(self.payout_lock_file)],
+                cwd=Path(__file__).resolve().parents[1],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "False")
+        finally:
+            economy._release_payout_lock()
 
     def test_payout_lock_rejects_invalid_timeout(self):
         with self.assertRaises(ValueError):
