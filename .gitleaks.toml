@@ -1,0 +1,11 @@
+title = "Sylvan secret detection rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "bnb-private-key-assignment"
+description = "BNB/EVM private key assigned in configuration or source"
+regex = '''(?i)BNB_PRIVATE_KEY\s*[:=]\s*["']?([0-9a-f]{64})'''
+secretGroup = 1
+keywords = ["BNB_PRIVATE_KEY"]
