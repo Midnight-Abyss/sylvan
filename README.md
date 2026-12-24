@@ -32,9 +32,29 @@ Run the local regression suite:
 python -m unittest discover -s tests -v
 ```
 
-## Security incident notice
+## Financial controls
 
-A prior public revision contained a Base64-encoded value assigned to `BNB_PRIVATE_KEY`. Base64 is encoding, not encryption. The exposed wallet key must be treated as compromised and must never be reused. Removing the file from current branches does not invalidate historical Git objects, old clones, forks or cached copies. Create a fresh wallet, independently verify its address, move any remaining assets, and retire the exposed address. See [SECURITY.md](SECURITY.md).
+For each live action, configure only the corresponding environment flag and approval token after reviewing the amount, destination and provider behavior. Approval tokens are single-use; rotate the token for every operation. Reuse of an idempotency key or approval token is rejected.
+
+A payout with an uncertain provider outcome remains reserved and requires manual reconciliation. Do not issue a new approval or retry until the original provider transaction is reconciled.
+
+No real payments or transfers are performed by CI.
+
+## Security incident status
+
+A historical public revision exposed a BNB wallet private key as Base64-encoded plaintext. On 2026-12-24, the `main` and `master` branch histories and available tags were rewritten, 38 unique historical secret values were redacted, and full-history Gitleaks verification passed. The exposed wallet key remains compromised and must be rotated. GitHub still serves a cached view addressed by the former commit SHA; a GitHub Support purge and wallet rotation remain operator actions. See [SECURITY.md](SECURITY.md).
+
+## Main modules
+
+- `super_agent.py` — orchestration entrypoint.
+- `economy.py` — local wallet state, bounded spending and payout reservation.
+- `financial_guard.py` — one-time approvals and replay-resistant financial-action ledger.
+- `crypto_payout.py` — environment-only crypto/PayPal payout adapter.
+- `bank_transfer.py` — Stripe collection and payout adapter.
+- `binance_p2p_engine.py` — approval-gated P2P actions and read-only market queries.
+- `income_accumulator.py` — local withdrawal-draft tracker.
+- `storage_paths.py` — external runtime-data directory resolver.
+- `secrets_manager.py` — environment-backed secret access; plaintext secret persistence is disabled.
 
 ## Engineering roadmap
 
