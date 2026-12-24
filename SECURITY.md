@@ -1,34 +1,37 @@
 # Security notes
 
-## Confirmed credential exposure
+## Confirmed credential incident
 
-A prior public revision stored a `BNB_PRIVATE_KEY` assignment in `.secrets/secrets.enc`. Inspection established that the file was Base64-encoded plaintext, not encryption. The value is intentionally not reproduced.
+A prior public revision stored a `BNB_PRIVATE_KEY` assignment in `.secrets/secrets.enc`. The file was Base64-encoded plaintext, not encryption. The value is intentionally not reproduced. Treat the associated wallet key as permanently compromised and never reuse it.
 
-**Treat the associated wallet key as permanently compromised.** Do not reuse it, even after deleting the file or rewriting Git history. Generate a new wallet using a trusted wallet implementation, verify the new address independently, move remaining assets only after checking the network and destination, and retire the exposed address. Rotate any other credentials that shared the same secret or trust boundary.
+## Repository remediation completed
 
-The secret artifact, legacy `config.yaml` and generated Python bytecode have been removed from the current `main` and `master` trees. This is current-tree containment, not complete eradication. Historical Git objects and external copies may still contain sensitive material.
+On 2026-12-24, the published `main` and `master` branch histories and available tags were rewritten. The remediation redacted 38 unique historical secret values and removed the historical `.secrets/secrets.enc`, legacy `config.yaml`, API-key inventory path and tracked Python bytecode artifacts. The root MIT license is present on both branches.
 
-## Required incident-response actions
+A full-history Gitleaks verification after the rewrite scanned 242 reachable commits and reported no leaks. A custom rule detects 64-character hexadecimal values assigned to `BNB_PRIVATE_KEY`. Secret scanning is now enforced in CI across all reachable refs.
 
-1. **Wallet rotation — operator action required.** Generate a new wallet and migrate remaining assets after independent address verification. Repository automation cannot safely perform custody operations.
-2. **Git-history cleanup — outstanding.** Rewrite every published branch and tag to remove sensitive historical blobs, coordinate a maintenance window, and force-push rewritten refs. Existing clones must be discarded and freshly cloned. Do not merge old branches back into rewritten history.
-3. **Credential inventory — outstanding.** Review provider dashboards and audit logs; revoke/rotate credentials that were ever committed or derived from the exposed wallet.
-4. **External caches — outstanding.** Request removal of cached sensitive views where supported and notify collaborators/fork owners. A history rewrite cannot guarantee removal from third-party copies.
-5. **Verification — required after rewrite.** Scan all refs and full history with Gitleaks and verify the exposed blob is no longer reachable from published refs.
+**Important limitation:** GitHub still serves the old sensitive file when addressed directly by its former commit SHA. This is a cached/unreachable GitHub object, not a reachable branch or tag. GitHub Support must be asked to purge cached views and affected pull-request references. Forks, third-party caches, downloaded archives and collaborators' old clones are outside this rewrite.
 
-Do not claim full remediation until wallet rotation, history rewrite and post-rewrite verification are complete.
+## Operator actions still required
+
+1. **Rotate the wallet.** Generate a new wallet using a trusted wallet implementation, independently verify its address, move any remaining assets after checking network and destination, and retire the exposed address. Never import or reuse the exposed private key. Repository automation cannot safely perform wallet custody operations.
+2. **Contact GitHub Support.** Request sensitive-data removal for `Midnight-Abyss/sylvan`, explaining that the BNB wallet private key was exposed as Base64 plaintext and that branch/tag history has been rewritten. Ask Support to purge the old commit/blob cache and affected PR references. Do not include the secret value in the ticket. GitHub's documented process may require the first changed commit and affected PR refs.
+3. **Coordinate fresh clones.** Collaborators must discard old clones and clone the rewritten repository again. Do not merge or push branches based on the old history.
+4. **Check forks and external copies.** Coordinate with fork owners and request removal of tainted refs. A rewrite cannot erase third-party copies.
+
+Do not call the incident fully closed until the wallet is rotated and GitHub Support has completed the cache/reference purge.
 
 ## Prevention controls
 
-- Keep secrets in an external secret manager or protected process environment. Do not store encrypted-looking blobs in Git without reviewed authenticated encryption, key custody and rotation design.
-- Keep `.env`, `.secrets/`, `*.enc`, runtime state, generated bytecode and local configuration ignored. Ignore rules do not untrack committed files.
-- Run secret scanning across all reachable refs and full Git history. Treat findings as release blockers and redact scanner output.
+- Keep credentials in an external secret manager or protected process environment. Do not commit credentials, wallet signing keys, bank details, UPI identifiers, local secret files or generated bytecode.
+- `.gitignore` excludes `.secrets/`, `*.enc`, `.env`, `config.yaml`, generated bytecode and runtime state. Ignore rules do not untrack previously committed files.
+- The full-history Gitleaks workflow and custom BNB private-key rule are release gates. Do not bypass or suppress findings without security review.
 - Use least-privilege runtime identities and restrict network egress.
 - Run agent workloads only against allowlisted targets and APIs with bounded budgets.
 
 ## Financial-action controls
 
-- Financial mutations remain disabled by default and require action-specific flags, one-time approvals, idempotency keys and amount ceilings.
+- Live financial mutations remain disabled by default and require action-specific flags, one-time approvals, idempotency keys and amount ceilings.
 - Uncertain provider outcomes remain reserved for manual reconciliation.
-- CI must use mocks only; it must never submit payments or transfer assets.
+- CI uses mocks only; it must never submit payments or transfer assets.
 - Local withdrawal drafts and simulated balances are not completed payments or earned revenue.
