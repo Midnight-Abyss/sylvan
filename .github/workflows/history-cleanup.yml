@@ -1,0 +1,104 @@
+name: One-time Git history credential cleanup
+
+on:
+  push:
+    branches: [security/history-cleanup]
+
+permissions:
+  contents: write
+
+jobs:
+  rewrite-history:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch every branch and tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: security/history-cleanup
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install pinned cleanup tools
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.24.3
+          python -m pip install --disable-pip-version-check git-filter-repo==2.47.0
+
+      - name: Materialize local refs and remove remote-tracking refs
+        run: |
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          while IFS= read -r ref; do
+            branch="${ref#refs/remotes/origin/}"
+            if [ "$branch" != "HEAD" ] && [ "$branch" != "security/history-cleanup" ]; then
+              git branch "$branch" "$ref" 2>/dev/null || true
+            fi
+          done < <(git for-each-ref --format='%(refname)' refs/remotes/origin)
+          while IFS= read -r ref; do
+            git update-ref -d "$ref"
+          done < <(git for-each-ref --format='%(refname)' refs/remotes/origin)
+
+      - name: Build an in-memory redaction list from all historical findings
+        shell: bash
+        run: |
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          set +e
+          gitleaks detect --source . --config .gitleaks.toml --log-opts="--all" \
+            --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" --exit-code 1 \
+            >/dev/null 2>&1
+          result=$?
+          set -e
+          if [ "$result" -gt 1 ]; then
+            echo "Gitleaks could not complete; refusing to rewrite."
+            exit 1
+          fi
+          python - "$RUNNER_TEMP/gitleaks.json" "$RUNNER_TEMP/replacements.txt" <<'PY'
+          import json, sys
+          from pathlib import Path
+          findings = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          secrets = set()
+          for item in findings:
+              value = item.get("Secret") or item.get("Match") or ""
+              if not value or "\n" in value or "\r" in value:
+                  raise SystemExit("A finding could not be safely materialized for redaction; aborting.")
+              secrets.add(value)
+          if not secrets:
+              raise SystemExit("No historical findings were returned; refusing an unverified rewrite.")
+          Path(sys.argv[2]).write_text(
+              "".join(f"literal:{value}==>***REDACTED***\n" for value in sorted(secrets)),
+              encoding="utf-8",
+          )
+          print(f"Prepared redaction for {len(secrets)} unique historical secret values.")
+          PY
+
+      - name: Rewrite all local branch and tag history
+        run: |
+          git filter-repo --force \
+            --replace-text "$RUNNER_TEMP/replacements.txt" \
+            --path .secrets/secrets.enc \
+            --path config.yaml \
+            --path api_keys_sold.json \
+            --path-glob '**/__pycache__/**' \
+            --path-glob '*.pyc' \
+            --invert-paths
+
+      - name: Verify rewritten history before publishing
+        run: |
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          gitleaks detect --source . --config .gitleaks.toml --log-opts="--all" --redact --exit-code 1
+          if git rev-list --all --objects | grep -E '(^|/)(\.secrets/secrets\.enc|config\.yaml|api_keys_sold\.json|[^ ]*\.pyc)$'; then
+            echo "Sensitive artifact paths remain in rewritten refs."
+            exit 1
+          fi
+
+      - name: Force-push rewritten branches and tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git remote remove origin || true
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          while IFS= read -r branch; do
+            if [ "$branch" != "security/history-cleanup" ]; then
+              git push --force origin "refs/heads/$branch:refs/heads/$branch"
+            fi
+          done < <(git for-each-ref --format='%(refname:short)' refs/heads)
+          git push --force --tags origin
+          git push origin --delete security/history-cleanup
