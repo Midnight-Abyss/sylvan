@@ -1,35 +1,34 @@
 # Security notes
 
-## Current safe defaults
+## Confirmed credential exposure
 
-- Local secret persistence is disabled. The previous `.secrets/secrets.enc` implementation wrote plaintext `key=value` records; it was not encryption.
-- Credentials are read from process environment variables or an external secret manager.
-- Live Stripe, crypto and Binance P2P actions are disabled by default. Financial mutations require an action-specific feature flag, a one-time approval token, a unique idempotency key and a configured amount ceiling.
-- Payout reservations are persisted before external calls. Uncertain provider outcomes keep wallet funds reserved until manual reconciliation.
-- API-key sales are disabled until a signed payment webhook can prove settlement. Creating a payment link is not revenue.
-- Public API fetches do not create accounting income.
-- Runtime state, logs, payout ledgers and API-key inventories are directed to `SOVEREIGNSWARM_DATA_DIR` or the user's data directory, outside the source checkout.
+A prior public revision stored a `BNB_PRIVATE_KEY` assignment in `.secrets/secrets.enc`. Inspection established that the file was Base64-encoded plaintext, not encryption. The value is intentionally not reproduced.
 
-## Existing repository artifacts
+**Treat the associated wallet key as permanently compromised.** Do not reuse it, even after deleting the file or rewriting Git history. Generate a new wallet using a trusted wallet implementation, verify the new address independently, move remaining assets only after checking the network and destination, and retire the exposed address. Rotate any other credentials that shared the same secret or trust boundary.
 
-The public repository contains tracked configuration and API-key inventory artifacts with non-placeholder credential material. Treat all credentials in those artifacts as potentially compromised and rotate them with their providers. Their values were not copied into this report. Adding ignore rules does **not** untrack existing files or erase Git history. Redaction/removal from the current branch and any history rewrite require a separately reviewed operation after preserving required business records.
+The secret artifact, legacy `config.yaml` and generated Python bytecode have been removed from the current `main` and `master` trees. This is current-tree containment, not complete eradication. Historical Git objects and external copies may still contain sensitive material.
 
-## Required before production use
+## Required incident-response actions
 
-1. Move any credentials from old local files into a managed secret store and rotate them.
-2. Apply a least-privilege runtime identity and restrict network egress.
-3. Add a signed Stripe webhook with replay protection before recording revenue or issuing paid API keys.
-4. Add explicit operator approval, idempotency, reconciliation and audit evidence for payouts.
-5. Run the agent workload only against allowlisted targets and APIs with bounded budgets.
+1. **Wallet rotation — operator action required.** Generate a new wallet and migrate remaining assets after independent address verification. Repository automation cannot safely perform custody operations.
+2. **Git-history cleanup — outstanding.** Rewrite every published branch and tag to remove sensitive historical blobs, coordinate a maintenance window, and force-push rewritten refs. Existing clones must be discarded and freshly cloned. Do not merge old branches back into rewritten history.
+3. **Credential inventory — outstanding.** Review provider dashboards and audit logs; revoke/rotate credentials that were ever committed or derived from the exposed wallet.
+4. **External caches — outstanding.** Request removal of cached sensitive views where supported and notify collaborators/fork owners. A history rewrite cannot guarantee removal from third-party copies.
+5. **Verification — required after rewrite.** Scan all refs and full history with Gitleaks and verify the exposed blob is no longer reachable from published refs.
 
+Do not claim full remediation until wallet rotation, history rewrite and post-rewrite verification are complete.
 
-## Implemented financial-action controls
+## Prevention controls
 
-- `financial_guard.py` stores only a hash of each approval token, plus action metadata and provider reference. The token hash and idempotency key are unique and single-use.
-- Stripe transfers and payment-link creation use separate enable flags, approval tokens and ceilings.
-- Crypto BNB/USDT and PayPal transfers require a one-time approval and idempotency key at the final transfer boundary. TRON payout is disabled until a verified signer exists.
-- Binance P2P order creation, payment confirmation and USDT release each require separate approval settings. Payment confirmation/release also require an explicit operator assertion and reference.
-- Binance API credentials are read from environment variables only.
-- Economy state begins at zero; negative/non-finite income and spend values are rejected. Payout funds are reserved before the provider call, and uncertain outcomes remain reserved.
-- The UPI accumulator stores a masked identifier and fingerprint in an external runtime file; it creates drafts only and sends no payout.
-- The old `config.yaml` and API-key inventory artifacts remain tracked pending explicit approval to redact them. Current code paths for economy and crypto payout no longer load secret values from `config.yaml`.
+- Keep secrets in an external secret manager or protected process environment. Do not store encrypted-looking blobs in Git without reviewed authenticated encryption, key custody and rotation design.
+- Keep `.env`, `.secrets/`, `*.enc`, runtime state, generated bytecode and local configuration ignored. Ignore rules do not untrack committed files.
+- Run secret scanning across all reachable refs and full Git history. Treat findings as release blockers and redact scanner output.
+- Use least-privilege runtime identities and restrict network egress.
+- Run agent workloads only against allowlisted targets and APIs with bounded budgets.
+
+## Financial-action controls
+
+- Financial mutations remain disabled by default and require action-specific flags, one-time approvals, idempotency keys and amount ceilings.
+- Uncertain provider outcomes remain reserved for manual reconciliation.
+- CI must use mocks only; it must never submit payments or transfer assets.
+- Local withdrawal drafts and simulated balances are not completed payments or earned revenue.
