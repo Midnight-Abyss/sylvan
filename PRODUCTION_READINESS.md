@@ -16,9 +16,9 @@
 ## Remaining Tier 4 gates
 1. Validate all payment and payout flows in provider sandbox environments, including duplicate delivery, out-of-order events, partial failure and ambiguous provider outcomes. Provider-backed financial operations remain disabled/gated.
 2. Keep live money movement disabled unless one-time approvals, idempotency, durable reservations, reconciliation and operator monitoring are independently verified.
-3. Review the encrypted secrets artifact in the repository: verify the decryption key is never stored in the repository or build artifacts, and rotate credentials if exposure is suspected. Its contents were not inspected as part of this assessment.
+3. **Credential incident gate:** a historical `.secrets/secrets.enc` file was found to contain a Base64-encoded plaintext BNB private-key assignment. The file has been removed from the current branch, but history cleanup and wallet rotation remain outstanding. The associated key must never be reused. See [SECURITY.md](SECURITY.md).
 4. Add formal ledger invariants, accounting reconciliation, dispute/refund/chargeback handling and disaster-recovery tests.
 5. Add key rotation, dependency/SBOM controls, deployment hardening, audit retention and an incident-response runbook.
 
 ## Release boundary
-Webhook acceptance means durable receipt, not settlement or fulfillment. A recorded provider event must not trigger a financial effect without authoritative provider reconciliation and an idempotent ledger transition. Local snapshot durability does not qualify payment or payout execution.
+Webhook acceptance means durable receipt, not settlement or fulfillment. A recorded provider event must not trigger a financial effect without authoritative provider reconciliation and an idempotent ledger transition. Local snapshot durability does not qualify payment or payout execution. Sylvan must not be declared production-ready while the credential incident remains open.
