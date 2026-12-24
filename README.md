@@ -40,6 +40,10 @@ A payout with an uncertain provider outcome remains reserved and requires manual
 
 No real payments or transfers are performed by CI.
 
+## Security incident status
+
+A historical public revision exposed a BNB wallet private key as Base64-encoded plaintext. On 2026-12-24, the `main` and `master` branch histories and available tags were rewritten, 38 unique historical secret values were redacted, and full-history Gitleaks verification passed. The exposed wallet key remains compromised and must be rotated. GitHub still serves a cached view addressed by the former commit SHA; a GitHub Support purge and wallet rotation remain operator actions. See [SECURITY.md](SECURITY.md).
+
 ## Main modules
 
 - `super_agent.py` — orchestration entrypoint.
@@ -51,10 +55,6 @@ No real payments or transfers are performed by CI.
 - `income_accumulator.py` — local withdrawal-draft tracker.
 - `storage_paths.py` — external runtime-data directory resolver.
 - `secrets_manager.py` — environment-backed secret access; plaintext secret persistence is disabled.
-
-## Security incident notice
-
-A prior public revision contained a Base64-encoded value assigned to `BNB_PRIVATE_KEY`. Base64 is encoding, not encryption. The exposed wallet key must be treated as compromised and must never be reused. Removing the artifact from the current branch does not remove it from earlier Git commits or existing clones. Rotate the wallet by creating a new key in a trusted wallet, moving any remaining assets after verifying the destination, and retiring the exposed address. Review [SECURITY.md](SECURITY.md) for remaining incident-response actions and history-cleanup status.
 
 ## Engineering roadmap
 
