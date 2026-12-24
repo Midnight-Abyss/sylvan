@@ -24,7 +24,7 @@ python -m pip install requests PyYAML stripe web3
 cp .env.example .env
 ```
 
-Keep `.env` outside Git and do not put credentials in `config.yaml`. The checked-in `.env.example` contains empty credential fields and leaves all live actions disabled.
+Keep real credentials out of Git. The checked-in `.env.example` contains empty credential fields and leaves all live actions disabled. Inject secrets through a protected process environment or an external secret manager; do not create a tracked `config.yaml` or local secret file.
 
 Run the local regression suite:
 
@@ -52,9 +52,9 @@ No real payments or transfers are performed by CI.
 - `storage_paths.py` — external runtime-data directory resolver.
 - `secrets_manager.py` — environment-backed secret access; plaintext secret persistence is disabled.
 
-## Important credential notice
+## Security incident notice
 
-This public repository contains tracked configuration and API-key inventory artifacts with non-placeholder credential material. Treat those credentials as potentially compromised and rotate them with their providers. Ignore rules do not remove already tracked files or erase Git history. See [SECURITY.md](SECURITY.md) before using any provider integration.
+A prior public revision contained a Base64-encoded value assigned to `BNB_PRIVATE_KEY`. Base64 is encoding, not encryption. The exposed wallet key must be treated as compromised and must never be reused. Removing the artifact from the current branch does not remove it from earlier Git commits or existing clones. Rotate the wallet by creating a new key in a trusted wallet, moving any remaining assets after verifying the destination, and retiring the exposed address. Review [SECURITY.md](SECURITY.md) for remaining incident-response actions and history-cleanup status.
 
 ## Engineering roadmap
 
