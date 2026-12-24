@@ -2,26 +2,40 @@
 
 ## Current safe defaults
 
-- Local secret persistence is disabled. The previous `.secrets/secrets.enc` implementation wrote plaintext `key=value` records; it was not encryption.
-- Credentials are read from process environment variables or an external secret manager.
+- Local secret persistence is disabled. The former `.secrets/secrets.enc` file contained a Base64-encoded plaintext `BNB_PRIVATE_KEY=value` record; it was not encrypted and provided no confidentiality.
+- The exposed artifact has been removed from the current `master` tree. The current branch must not be mistaken for a history purge: earlier commits and existing clones may still contain the exposed value.
+- Credentials are read from process environment variables or an external secret manager. Never commit credentials, wallet signing keys, API-key inventories, bank details or UPI identifiers.
 - Live Stripe, crypto and Binance P2P actions are disabled by default. Financial mutations require an action-specific feature flag, a one-time approval token, a unique idempotency key and a configured amount ceiling.
 - Payout reservations are persisted before external calls. Uncertain provider outcomes keep wallet funds reserved until manual reconciliation.
 - API-key sales are disabled until a signed payment webhook can prove settlement. Creating a payment link is not revenue.
 - Public API fetches do not create accounting income.
-- Runtime state, logs, payout ledgers and API-key inventories are directed to `SOVEREIGNSWARM_DATA_DIR` or the user's data directory, outside the source checkout.
+- Runtime state, logs, payout ledgers and API-key inventories belong in `SOVEREIGNSWARM_DATA_DIR` or an external secret manager, outside the source checkout.
 
-## Existing repository artifacts
+## Confirmed credential exposure
 
-The public repository contains tracked configuration and API-key inventory artifacts with non-placeholder credential material. Treat all credentials in those artifacts as potentially compromised and rotate them with their providers. Their values were not copied into this report. Adding ignore rules does **not** untrack existing files or erase Git history. Redaction/removal from the current branch and any history rewrite require a separately reviewed operation after preserving required business records.
+A prior public revision stored a line named `BNB_PRIVATE_KEY` in `.secrets/secrets.enc`. Inspection showed the file was Base64 encoding of a plaintext key/value record, not authenticated encryption. The value is intentionally not reproduced here.
 
-## Required before production use
+**Treat the corresponding wallet key as compromised permanently.** Do not reuse it, even if the file is deleted or history is rewritten. Create a fresh wallet using a trusted wallet implementation and secure offline key generation. Verify the new address independently, move remaining assets only after checking network and destination, and retire the exposed address. If the key was also used elsewhere, rotate every dependent credential.
 
-1. Move any credentials from old local files into a managed secret store and rotate them.
-2. Apply a least-privilege runtime identity and restrict network egress.
-3. Add a signed Stripe webhook with replay protection before recording revenue or issuing paid API keys.
-4. Add explicit operator approval, idempotency, reconciliation and audit evidence for payouts.
-5. Run the agent workload only against allowlisted targets and APIs with bounded budgets.
+The artifact has been deleted from the current `master` tree. This is containment, not complete eradication. Git history cleanup is still required. Existing clones, forks, cached pages, downloaded archives and Git object copies may retain the value. After a coordinated history rewrite, collaborators must discard old clones and make fresh clones; do not merge old branches back into the rewritten history.
 
+## Required incident-response actions
+
+1. **Wallet rotation — operator action required.** Generate a new wallet and migrate remaining assets after independent address verification. Repository automation cannot safely perform custody operations.
+2. **History rewrite — outstanding.** Use `git-filter-repo` on a fresh mirror clone to remove `.secrets/secrets.enc` and any other sensitive historical blobs, then force-push all affected refs under a coordinated maintenance window. Preserve a restricted backup if required by policy; never republish it. Review tags, branches, pull-request refs and releases as well as `master`.
+3. **Credential inventory — outstanding.** Review provider dashboards and audit logs; revoke/rotate any credentials that were ever committed or derived from the exposed wallet. Do not rely on current-tree scans alone.
+4. **External caches — outstanding.** Request removal of cached sensitive views where supported and notify collaborators/fork owners. A public history rewrite cannot guarantee removal from third-party copies.
+5. **Verification — required after rewrite.** Scan all reachable refs and the rewritten history with a secret scanner, inspect the resulting commit graph, and verify the known exposed blob is no longer reachable from published refs.
+
+Do not claim the incident is fully remediated until wallet rotation, history rewrite and post-rewrite verification are complete.
+
+## Prevention controls
+
+- Keep secrets in an external secret manager or protected process environment. Do not store encrypted-looking blobs in the repository unless the encryption design, key custody, authenticated encryption and rotation lifecycle have been independently reviewed.
+- Keep `.env`, `.secrets/`, `*.enc`, runtime state and generated bytecode ignored. Ignore rules do not untrack files already committed.
+- Run secret scanning in CI and on the full Git history. Treat findings as release blockers; redact scanner output so secret values are not copied into logs.
+- Use least-privilege runtime identities and restrict network egress.
+- Run agent workloads only against allowlisted targets and APIs with bounded budgets.
 
 ## Implemented financial-action controls
 
@@ -32,4 +46,4 @@ The public repository contains tracked configuration and API-key inventory artif
 - Binance API credentials are read from environment variables only.
 - Economy state begins at zero; negative/non-finite income and spend values are rejected. Payout funds are reserved before the provider call, and uncertain outcomes remain reserved.
 - The UPI accumulator stores a masked identifier and fingerprint in an external runtime file; it creates drafts only and sends no payout.
-- The old `config.yaml` and API-key inventory artifacts remain tracked pending explicit approval to redact them. Current code paths for economy and crypto payout no longer load secret values from `config.yaml`.
+- The tracked legacy `config.yaml`, generated Python bytecode and exposed secret artifact have been removed from the current branch. Historical objects are not yet purged.
